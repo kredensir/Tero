@@ -1,0 +1,33 @@
+[package]
+name = "tero"
+version = "0.1.0"
+description = "Tero - la forma facil de usar OpenCode en Windows"
+authors = ["Tero"]
+edition = "2021"
+rust-version = "1.85"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+portable-pty = "0.9"
+rusqlite = { version = "0.43", features = ["bundled"] }
+notify = "9"
+rfd = "0.18"
+base64 = "0.22"
+ureq = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["clock"] }
+thiserror = "2"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

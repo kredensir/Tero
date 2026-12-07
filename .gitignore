@@ -1,0 +1,10 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+*.log
+logs/
+screenshot.png
+gemini-code-*.md
+.DS_Store
+Thumbs.db

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tero</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3l8.5 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h3l2 2h7a2.5 2.5 0 0 1 2.5 2.5v7A2.5 2.5 0 0 1 18 19H6a2.5 2.5 0 0 1-2.5-2.5z"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="m7 9 3 3-3 3"/><path d="M12.5 15H17"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 5v4h4"/><path d="M4.8 9A8 8 0 1 1 4 12"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h10"/><path d="M18 6h2"/><circle cx="16" cy="6" r="2"/><path d="M4 12h2"/><path d="M10 12h10"/><circle cx="8" cy="12" r="2"/><path d="M4 18h8"/><path d="M16 18h4"/><circle cx="14" cy="18" r="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 20h16"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 5v5h-5"/><path d="M19.2 10A8 8 0 1 0 20 12"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="m20 4-9 9"/><path d="M19 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H10"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="m9 4 6 6"/><path d="m14.5 3.5 6 6-2.5 2.5-2 6-3.5-3.5-6 6"/><path d="m8 13-4.5 7.5"/><path d="m8 13 3.5 3.5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V4.5h6V7"/><path d="m6 7 1 13h10l1-13"/><path d="M10 11v5"/><path d="M14 11v5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l11-11-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12"/><path d="m18 6-12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12.5 5 5L20 6.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3.5 22 20H2z"/><path d="M12 9v5"/><path d="M12 17.2v.1"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5 8.5 8.5 0 1 0 20.5 14.5z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M4 12h15"/><path d="m13 6 6 6-6 6"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6z"/><path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/><path d="m5 15 .7 1.8 1.8.7-1.8.7L5 20l-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.5 6.5a7.5 7.5 0 1 0 11 0"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5"/><path d="m16 7 5 5-5 5"/><path d="m14 4-4 16"/></symbol>
+  </svg>
+
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">T</div>
+        <div class="brand-text"><strong>Tero</strong><span>OpenCode para Windows</span></div>
+      </div>
+
+      <nav class="nav" aria-label="Navegación principal">
+        <button class="nav-item active" data-action="nav" data-view="home"><svg class="icon"><use href="#i-home"/></svg><span>Inicio</span></button>
+        <button class="nav-item" data-action="nav" data-view="projects"><svg class="icon"><use href="#i-folder"/></svg><span>Proyectos</span></button>
+        <button class="nav-item" data-action="nav" data-view="terminal"><svg class="icon"><use href="#i-terminal"/></svg><span>Terminal</span><span class="nav-badge hidden" id="terminal-badge">0</span></button>
+        <button class="nav-item" data-action="nav" data-view="sessions"><svg class="icon"><use href="#i-history"/></svg><span>Sesiones</span></button>
+        <button class="nav-item" data-action="nav" data-view="usage"><svg class="icon"><use href="#i-chart"/></svg><span>Consumo</span></button>
+      </nav>
+
+      <div class="sidebar-spacer"></div>
+
+      <div class="sidebar-footer">
+        <button class="status-chip" id="opencode-chip" data-action="nav" data-view="settings">
+          <span class="status-dot" id="opencode-dot"></span>
+          <span class="status-text" id="opencode-chip-text">Comprobando OpenCode…</span>
+        </button>
+        <button class="nav-item subtle" data-action="nav" data-view="settings"><svg class="icon"><use href="#i-settings"/></svg><span>Ajustes</span></button>
+        <div class="version-line">Tero <span id="app-version">0.1.0</span></div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="view-title">Inicio</h1>
+          <p id="view-subtitle">Tu punto de partida para crear con OpenCode.</p>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-button" id="refresh-btn" data-action="refresh" title="Actualizar datos" aria-label="Actualizar datos"><svg class="icon"><use href="#i-refresh"/></svg></button>
+          <button class="btn btn-primary" data-action="add-project"><svg class="icon"><use href="#i-plus"/></svg><span>Nuevo proyecto</span></button>
+        </div>
+      </header>
+
+      <div class="content" id="content">
+        <section class="view active" id="view-home">
+          <div class="boot-loading" role="status" aria-live="polite">
+            <span class="boot-spinner" aria-hidden="true"></span>
+            <p>Cargando Tero…</p>
+          </div>
+        </section>
+        <section class="view" id="view-projects"></section>
+        <section class="view" id="view-sessions"></section>
+        <section class="view" id="view-usage"></section>
+        <section class="view" id="view-settings"></section>
+        <section class="view terminal-view" id="view-terminal">
+          <div class="terminal-shell">
+            <div class="terminal-toolbar">
+              <div class="terminal-tabs" id="terminal-tabs"></div>
+              <div class="terminal-actions">
+                <button class="btn btn-quiet btn-sm" data-action="new-shell-tab"><svg class="icon"><use href="#i-plus"/></svg><span>Terminal</span></button>
+                <button class="btn btn-secondary btn-sm" data-action="new-opencode-tab"><svg class="icon"><use href="#i-sparkles"/></svg><span>OpenCode</span></button>
+              </div>
+            </div>
+            <div class="terminal-stage" id="terminal-stage">
+              <div class="terminal-empty" id="terminal-empty">
+                <div class="empty-art"><svg class="icon"><use href="#i-terminal"/></svg></div>
+                <h3>No hay terminales abiertas</h3>
+                <p>Abre un proyecto para iniciar OpenCode, o crea una terminal vacía.</p>
+                <div class="empty-actions">
+                  <button class="btn btn-primary" data-action="goto-projects">Elegir proyecto</button>
+                  <button class="btn btn-secondary" data-action="new-shell-tab">Nueva terminal</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="onboarding" role="dialog" aria-modal="true" aria-labelledby="onboarding-title">
+    <div class="modal onboarding-modal">
+      <div class="onboarding-visual">
+        <div class="onboarding-glow"></div>
+        <div class="onboarding-logo">T</div>
+        <div class="onboarding-quote">
+          <span class="quote-mark">“</span>
+          <p>Menos configuración.<br>Más creación.</p>
+        </div>
+        <div class="onboarding-badges">
+          <span class="pill">Sin Node.js</span>
+          <span class="pill">Windows 10/11</span>
+          <span class="pill">Rápido</span>
+        </div>
+      </div>
+      <div class="onboarding-panel">
+        <div class="modal-head">
+          <div>
+            <p class="eyebrow">Bienvenido a Tero</p>
+            <h2 id="onboarding-title">Tu primer proyecto, en minutos.</h2>
+          </div>
+          <button class="icon-button" data-action="onboarding-skip" aria-label="Omitir"><svg class="icon"><use href="#i-x"/></svg></button>
+        </div>
+        <div id="onboarding-body" class="onboarding-body"></div>
+        <div class="onboarding-footer">
+          <div class="onboarding-steps" id="onboarding-steps"></div>
+          <div class="onboarding-nav">
+            <button class="btn btn-quiet" data-action="onboarding-back" id="onboarding-back">Atrás</button>
+            <button class="btn btn-primary" data-action="onboarding-next" id="onboarding-next">Comenzar</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="project-modal" role="dialog" aria-modal="true" aria-labelledby="project-modal-title">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Proyecto</p>
+          <h2 id="project-modal-title">Editar proyecto</h2>
+        </div>
+        <button class="icon-button" data-action="close-project-modal" aria-label="Cerrar"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="modal-body" id="project-modal-body"></div>
+      <div class="modal-footer">
+        <button class="btn btn-quiet" data-action="close-project-modal">Cancelar</button>
+        <button class="btn btn-primary" data-action="save-project-modal">Guardar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="confirm-modal" role="alertdialog" aria-modal="true">
+    <div class="modal modal-xs">
+      <div class="modal-head">
+        <div>
+          <p class="eyebrow">Confirmar</p>
+          <h2 id="confirm-title">¿Estás seguro?</h2>
+        </div>
+      </div>
+      <div class="modal-body"><p class="muted" id="confirm-text"></p></div>
+      <div class="modal-footer">
+        <button class="btn btn-quiet" data-action="close-confirm">Cancelar</button>
+        <button class="btn btn-danger" id="confirm-action">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast" role="status"></div>
+  <div class="download-toast hidden" id="download-toast">
+    <div class="download-toast-head">
+      <div class="download-icon"><svg class="icon"><use href="#i-download"/></svg></div>
+      <div>
+        <strong>Descargando OpenCode</strong>
+        <span id="download-toast-phase">Preparando…</span>
+      </div>
+      <span class="download-percent" id="download-toast-percent">0%</span>
+    </div>
+    <div class="progress"><div class="progress-fill" id="download-toast-bar" style="width:0%"></div></div>
+  </div>
+
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="vendor/xterm/addon-fit.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
