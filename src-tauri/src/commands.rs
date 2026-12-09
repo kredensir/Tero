@@ -1,9 +1,13 @@
-use crate::models::{Bootstrap, Config, ProjectUpdate, SessionRow, SettingsUpdate, UsageSummary};
+use crate::models::{
+    Bootstrap, Config, FilePreview, FsListing, GitDiff, GitStatus, ProjectUpdate, SessionRow,
+    SettingsUpdate, UsageSummary,
+};
 use crate::opencode;
 use crate::pty::{self, PtyManager};
 use crate::state::AppState;
 use crate::store;
 use crate::telemetry;
+use crate::workspace;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::Ordering;
@@ -360,6 +364,52 @@ pub fn pty_kill(
 #[tauri::command]
 pub fn pty_active(manager: State<'_, PtyManager>) -> Vec<String> {
     pty::active_ids(&manager)
+}
+
+#[tauri::command(async)]
+pub fn workspace_list(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: Option<String>,
+) -> Result<FsListing, String> {
+    workspace::list_dir(&state, &project_id, path.as_deref().unwrap_or(""))
+}
+
+#[tauri::command(async)]
+pub fn workspace_read_file(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+) -> Result<FilePreview, String> {
+    workspace::read_file(&state, &project_id, &path)
+}
+
+#[tauri::command(async)]
+pub fn workspace_git_status(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<GitStatus, String> {
+    Ok(workspace::git_status(&state, &project_id))
+}
+
+#[tauri::command(async)]
+pub fn workspace_git_diff(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+    staged: bool,
+    untracked: bool,
+) -> Result<GitDiff, String> {
+    workspace::git_diff(&state, &project_id, &path, staged, untracked)
+}
+
+#[tauri::command(async)]
+pub fn workspace_reveal(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+) -> Result<(), String> {
+    workspace::reveal(&state, &project_id, &path)
 }
 
 #[tauri::command]

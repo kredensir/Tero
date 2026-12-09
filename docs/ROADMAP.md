@@ -1,6 +1,6 @@
 # Tero — Roadmap de producto (Windows)
 
-> Documento de planificación y estado. La versión 0.1.0 (MVP) ya está
+> Documento de planificación y estado. La versión 0.2.0 (MVP) ya está
 > implementada; consulta la sección 13 para ver lo entregado y lo pendiente.
 > Objetivo: convertir Tero en el punto de entrada en Windows para usar OpenCode sin instalar Node.js, sin terminales manuales y sin conocimientos técnicos.
 
@@ -284,7 +284,7 @@ tero/
 
 Confirmar las decisiones de la sección 4 y comenzar por la Fase 0: estructura Tauri, tema visual y script de OpenCode. Después de la Fase 2 ya habrá una versión usable para probar con OpenCode real.
 
-## 13. Estado de implementación (v0.1.0)
+## 13. Estado de implementación (v0.2.0)
 
 **Implementado:**
 
@@ -297,6 +297,13 @@ Confirmar las decisiones de la sección 4 y comenzar por la Fase 0: estructura T
   fijar, eliminar, búsqueda y persistencia local.
 - Terminal ConPTY con xterm.js, pestañas, PowerShell o `cmd.exe`, resize,
   scrollback configurable y cierre del árbol de procesos.
+- Explorador de archivos por proyecto: árbol con carga bajo demanda, vista
+  previa de texto con números de línea, imágenes, detección de binarios y
+  apertura en el Explorador de Windows.
+- Integración Git de solo lectura: rama, estado adelante/atrás, archivos
+  preparados, modificados y sin seguimiento, además de diff unificado por
+  archivo. Usa el Git instalado en el sistema, sin incluirlo en el instalador.
+- Confirmación al cerrar Tero si hay terminales con procesos activos.
 - Lanzamiento de OpenCode con `--standalone` y reanudación de sesiones con
   `--session <id>`.
 - Sesiones y consumo leídos de SQLite en solo lectura, con watcher y debounce.
@@ -320,6 +327,9 @@ Confirmar las decisiones de la sección 4 y comenzar por la Fase 0: estructura T
 
 **Pendiente para siguientes versiones:**
 
+- Edición y guardado de archivos desde el explorador (la v0.2.0 solo visualiza).
+- Operaciones Git de escritura (stage, commit, ramas) si se decide asumir el
+  riesgo de modificar repositorios del usuario.
 - Cachear la comprobación de versión de OpenCode para acelerar el primer arranque
   tras una instalación.
 - Gestión de modelos, proveedores y claves con DPAPI/Credential Manager.

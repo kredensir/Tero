@@ -3,5 +3,10 @@
   "identifier": "default",
   "description": "Permisos base de la ventana principal de Tero",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-set-theme"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-set-theme"
+  ]
 }

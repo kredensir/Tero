@@ -7,6 +7,7 @@ mod pty;
 mod state;
 mod store;
 mod telemetry;
+mod workspace;
 
 use pty::PtyManager;
 use state::AppState;
@@ -36,6 +37,11 @@ fn main() {
             commands::pty_resize,
             commands::pty_kill,
             commands::pty_active,
+            commands::workspace_list,
+            commands::workspace_read_file,
+            commands::workspace_git_status,
+            commands::workspace_git_diff,
+            commands::workspace_reveal,
             commands::sessions_list,
             commands::usage_get,
         ])

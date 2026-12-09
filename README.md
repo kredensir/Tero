@@ -1,4 +1,4 @@
-# Tero
+﻿# Tero
 
 **Tero** es una aplicación de escritorio para Windows que permite usar
 [OpenCode](https://opencode.ai) sin instalar Node.js, sin abrir una consola a mano
@@ -19,6 +19,15 @@ bajos recursos.
   `cmd.exe`, scrollback configurable y limpieza del árbol de procesos al cerrar.
 - **OpenCode en un clic:** abre OpenCode en la carpeta del proyecto con
   `--standalone` para usar un servidor privado por terminal.
+- **Cierre seguro:** si hay terminales con procesos activos, Tero pide
+  confirmación antes de cerrar y termina todo el árbol de procesos.
+- **Explorador de archivos:** árbol de carpetas con carga bajo demanda, vista
+  previa de código con números de línea, imágenes y detección de archivos
+  binarios. Abre el archivo o su carpeta en el Explorador de Windows.
+- **Cambios Git:** rama actual, archivos preparados, modificados y sin
+  seguimiento, y diff unificado por archivo. Solo lectura: Tero no hace commit,
+  stage ni modifica el repositorio. Requiere Git instalado para mostrar los
+  cambios.
 - **Sesiones:** lista las sesiones de OpenCode con proyecto, modelo, costo y
   fecha; permite buscarlas y reanudarlas.
 - **Consumo:** tokens de hoy, 7 días, 30 días e histórico; gráfico diario y
@@ -49,7 +58,7 @@ bajos recursos.
 
 ## Instalación para el usuario final
 
-1. Ejecuta el instalador `Tero_0.1.0_x64-setup.exe` generado en
+1. Ejecuta el instalador `Tero_0.2.0_x64-setup.exe` generado en
    `src-tauri/target/release/bundle/nsis/`.
 2. Abre Tero desde el menú Inicio.
 3. Sigue el asistente: descarga OpenCode y elige tu primera carpeta.
@@ -167,6 +176,6 @@ el archivo, con un pequeño debounce, sin polling agresivo.
 
 ## Estado
 
-Versión **0.1.0** — MVP para Windows. Consulta
+Versión **0.2.0** — MVP para Windows. Consulta
 [`docs/ROADMAP.md`](docs/ROADMAP.md) para el alcance, las fases y las ideas
 posteriores (por ejemplo, cliente Android).

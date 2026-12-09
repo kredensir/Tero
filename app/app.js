@@ -7,6 +7,7 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const VIEW_META = {
   home: ["Inicio", "Tu punto de partida para crear con OpenCode."],
   projects: ["Proyectos", "Elige una carpeta y abre OpenCode en segundos."],
+  workspace: ["Explorador", "Archivos y cambios Git de tus proyectos."],
   terminal: ["Terminal", "Sesiones de OpenCode y consola, en un solo lugar."],
   sessions: ["Sesiones", "Historial y consumo real de tus conversaciones."],
   usage: ["Consumo", "Tokens y costos estimados de OpenCode."],
@@ -43,7 +44,7 @@ const state = {
   config: null,
   opencode: null,
   usage: null,
-  appVersion: "0.1.0",
+  appVersion: "0.2.0",
   paths: { configDir: "", dataDir: "", opencodeDb: null },
   sessions: [],
   sessionsLoaded: false,
@@ -58,9 +59,33 @@ const state = {
   download: { active: false, phase: "", percent: 0, error: null },
   projectModal: { open: false, id: null, color: COLORS[0] },
   confirm: { open: false, action: null },
+  allowClose: false,
+  workspace: {
+    projectId: null,
+    tab: "files",
+    listings: {},
+    expanded: new Set(),
+    activeFile: null,
+    preview: null,
+    previewError: null,
+    previewLoading: false,
+    previewToken: 0,
+    activeDiff: null,
+    diff: null,
+    diffError: null,
+    diffLoading: false,
+    diffToken: 0,
+    git: null,
+    gitError: null,
+    gitLoading: false,
+    gitToken: 0,
+    lastGitAt: 0,
+    epoch: 0,
+  },
 };
 
 let toastTimer = null;
+let workspaceEpoch = 0;
 let downloadHideTimer = null;
 let usageRefreshTimer = null;
 let resizeTimer = null;
@@ -125,6 +150,24 @@ function timeAgo(ts) {
 function shortDate(ts) {
   if (!ts) return "";
   return new Date(Number(ts)).toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+}
+
+function dateTime(ts) {
+  if (!ts) return "";
+  return new Date(Number(ts)).toLocaleString("es-ES", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function fmtBytes(value) {
+  const n = Number(value) || 0;
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1).replace(".", ",")} KB`;
+  return `${n} B`;
 }
 
 function baseName(path) {
@@ -286,6 +329,7 @@ function renderAll() {
   renderSessions();
   renderUsage();
   renderSettings();
+  renderWorkspace();
   renderTerminalTabs();
   if (state.onboarding.open) renderOnboarding();
   updateDownloadUI();
@@ -339,7 +383,10 @@ function projectCard(project) {
           <div class="project-name" title="${esc(project.name)}">${esc(project.name)}</div>
           <div class="project-path" title="${esc(project.path)}">${esc(project.path)}</div>
         </div>
-        <button class="project-more" data-action="edit-project" data-project="${esc(project.id)}" title="Editar proyecto" aria-label="Editar proyecto">${icon("more")}</button>
+        <div class="project-tools">
+          <button class="project-more" data-action="open-workspace" data-project="${esc(project.id)}" title="Ver archivos y cambios" aria-label="Ver archivos y cambios">${icon("tree")}</button>
+          <button class="project-more" data-action="edit-project" data-project="${esc(project.id)}" title="Editar proyecto" aria-label="Editar proyecto">${icon("more")}</button>
+        </div>
       </div>
       <div class="project-meta">
         ${project.pinned ? `${icon("pin", "project-pin")}<span>Fijado</span><span class="dot">·</span>` : ""}
@@ -781,7 +828,7 @@ function renderSettings() {
         <div class="card card-pad settings-card">
           <div class="card-head"><div><h3>Acerca de Tero</h3><p>Rápido, local y hecho para Windows.</p></div></div>
           <div class="kv">
-            <div class="kv-row"><span>Versión</span><span>${esc(state.appVersion || "0.1.0")}</span></div>
+            <div class="kv-row"><span>Versión</span><span>${esc(state.appVersion || "0.2.0")}</span></div>
             <div class="kv-row"><span>OpenCode</span><span>${status.installed ? esc(status.version || "Instalado") : "No instalado"}</span></div>
             <div class="kv-row"><span>Privacidad</span><span>Sin telemetría</span></div>
           </div>
@@ -971,6 +1018,7 @@ async function addProject() {
     const config = await api("project_add", { path });
     state.config = config;
     renderAll();
+    if (state.activeView === "workspace") enterWorkspace();
     toast("Proyecto agregado.", "success");
   } catch (error) {
     toast(errMessage(error), "error");
@@ -1054,6 +1102,7 @@ function askRemoveProject() {
         const config = await api("project_remove", { id });
         state.config = config;
         renderAll();
+        if (state.activeView === "workspace") enterWorkspace();
         toast("Proyecto eliminado.");
       } catch (error) {
         toast(errMessage(error), "error");
@@ -1196,6 +1245,593 @@ async function refreshUsageSilent() {
 function scheduleUsageRefresh() {
   clearTimeout(usageRefreshTimer);
   usageRefreshTimer = setTimeout(refreshUsageSilent, 550);
+}
+
+// ---------- Explorador de archivos ----------
+
+function workspaceProject() {
+  return (state.config?.projects || []).find((p) => p.id === state.workspace.projectId) || null;
+}
+
+function resetWorkspace(projectId = null) {
+  state.workspace = {
+    projectId,
+    tab: "files",
+    listings: {},
+    expanded: new Set(),
+    activeFile: null,
+    preview: null,
+    previewError: null,
+    previewLoading: false,
+    previewToken: 0,
+    activeDiff: null,
+    diff: null,
+    diffError: null,
+    diffLoading: false,
+    diffToken: 0,
+    git: null,
+    gitError: null,
+    gitLoading: false,
+    gitToken: 0,
+    lastGitAt: 0,
+    epoch: ++workspaceEpoch,
+  };
+}
+
+function ensureWorkspaceProject() {
+  const projects = state.config?.projects || [];
+  let id = state.workspace.projectId;
+  if (!id || !projects.some((p) => p.id === id)) {
+    id = sortedProjects()[0]?.id || null;
+    resetWorkspace(id);
+  }
+  return workspaceProject();
+}
+
+function workspaceChangedCount(git) {
+  if (!git?.repo) return 0;
+  return (git.staged?.length || 0) + (git.unstaged?.length || 0) + (git.untracked?.length || 0);
+}
+
+function normalizedComparePath(path) {
+  return String(path || "").replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+}
+
+function workspaceGitBadges() {
+  const badges = new Map();
+  const git = state.workspace.git;
+  const project = workspaceProject();
+  if (!git?.repo || !git.root || !project) return badges;
+  const repoRoot = String(git.root).replaceAll("\\", "/").replace(/\/+$/, "");
+  const projectPath = String(project.path).replaceAll("\\", "/").replace(/\/+$/, "");
+  const repoKey = normalizedComparePath(repoRoot);
+  const projectKey = normalizedComparePath(projectPath);
+  let prefix = "";
+  if (repoKey !== projectKey) {
+    if (!projectKey.startsWith(repoKey + "/")) return badges;
+    prefix = projectPath.slice(repoRoot.length + 1) + "/";
+  }
+  [...(git.staged || []), ...(git.unstaged || []), ...(git.untracked || [])].forEach((file) => {
+    if (!file?.path) return;
+    const path = String(file.path).replaceAll("\\", "/");
+    if (prefix && !normalizedComparePath(path).startsWith(normalizedComparePath(prefix))) return;
+    const key = prefix ? path.slice(prefix.length) : path;
+    const previous = badges.get(key);
+    if (!previous || previous === "?") badges.set(key, file.status);
+  });
+  return badges;
+}
+
+function gitStatusClass(status) {
+  const value = String(status || "").toLowerCase();
+  if (value === "a") return "add";
+  if (value === "d") return "del";
+  if (value === "r" || value === "c") return "ren";
+  if (value === "u") return "conf";
+  if (value === "?") return "new";
+  return "mod";
+}
+
+function gitRowHtml(file, kind) {
+  const ws = state.workspace;
+  const untracked = kind === "untracked";
+  const active = ws.activeDiff
+    && ws.activeDiff.path === file.path
+    && ws.activeDiff.staged === !!file.staged
+    && ws.activeDiff.untracked === untracked;
+  const title = file.oldPath ? `${file.oldPath} → ${file.path}` : file.path;
+  return `<button class="git-row ${active ? "active" : ""}" data-action="workspace-diff" data-path="${esc(file.path)}" data-staged="${file.staged ? 1 : 0}" data-untracked="${untracked ? 1 : 0}" data-status="${esc(file.status)}" title="${esc(title)}">
+    <span class="git-status ${gitStatusClass(file.status)}">${esc(file.status)}</span>
+    <span class="git-path">${esc(file.path)}</span>
+  </button>`;
+}
+
+function gitGroupHtml(title, files, kind) {
+  if (!files?.length) return "";
+  return `<div class="git-group">
+    <div class="git-group-head"><span>${title}</span><span>${files.length}</span></div>
+    ${files.map((file) => gitRowHtml(file, kind)).join("")}
+  </div>`;
+}
+
+function gitPanelHtml() {
+  const ws = state.workspace;
+  if (ws.gitLoading && !ws.git) {
+    return `<div class="ws-note">Leyendo el estado de Git…</div>`;
+  }
+  if (ws.gitError) {
+    return `<div class="ws-note error">${esc(ws.gitError)}<button class="link-button" data-action="workspace-refresh">Reintentar</button></div>`;
+  }
+  const git = ws.git;
+  if (!git) return `<div class="ws-note">Cargando cambios…</div>`;
+  if (!git.available) {
+    return `<div class="ws-empty">
+      ${icon("branch")}
+      <strong>Git no está instalado</strong>
+      <p>Instala Git para Windows para ver los cambios del repositorio desde Tero. La terminal y OpenCode siguen funcionando igual.</p>
+    </div>`;
+  }
+  if (git.error) {
+    return `<div class="ws-note error">${esc(git.error)}<button class="link-button" data-action="workspace-refresh">Reintentar</button></div>`;
+  }
+  if (!git.repo) {
+    return `<div class="ws-empty">
+      ${icon("branch")}
+      <strong>Esta carpeta no es un repositorio Git</strong>
+      <p>Abre un proyecto que ya use Git o inicializa un repositorio desde la terminal del proyecto.</p>
+    </div>`;
+  }
+  const total = workspaceChangedCount(git);
+  if (!total) {
+    return `<div class="ws-empty">
+      ${icon("check")}
+      <strong>Sin cambios pendientes</strong>
+      <p>El árbol de trabajo está limpio en ${esc(git.branch || "la rama actual")}.</p>
+    </div>`;
+  }
+  const note = git.truncated
+    ? `<div class="ws-note">Se muestran solo los primeros cambios del repositorio.</div>`
+    : "";
+  return `${gitGroupHtml("Preparados", git.staged, "staged")}
+    ${gitGroupHtml("Cambios", git.unstaged, "unstaged")}
+    ${gitGroupHtml("Sin seguimiento", git.untracked, "untracked")}
+    ${note}`;
+}
+
+function treeRowsHtml(rel, depth, badges) {
+  const listing = state.workspace.listings[rel];
+  if (!listing) return `<div class="ws-note" style="--depth:${depth}">Cargando…</div>`;
+  if (listing.loading && !listing.entries?.length) {
+    return `<div class="ws-note" style="--depth:${depth}">Cargando…</div>`;
+  }
+  if (listing.error) {
+    return `<div class="ws-note error" style="--depth:${depth}">${esc(listing.error)}<button class="link-button" data-action="workspace-retry" data-path="${esc(rel)}">Reintentar</button></div>`;
+  }
+  const rows = (listing.entries || []).map((entry) => {
+    const expanded = entry.isDir && state.workspace.expanded.has(entry.path);
+    const active = !entry.isDir && entry.path === state.workspace.activeFile;
+    const badge = !entry.isDir ? badges.get(entry.path) : null;
+    const row = `<button class="tree-row ${active ? "active" : ""}" style="--depth:${depth}" data-action="workspace-entry" data-path="${esc(entry.path)}" data-dir="${entry.isDir ? 1 : 0}" title="${esc(entry.path)}">
+      <span class="tree-chevron ${expanded ? "open" : ""}">${entry.isDir ? icon("chevron-right") : ""}</span>
+      ${icon(entry.isDir ? "folder" : "file")}
+      <span class="tree-name">${esc(entry.name)}</span>
+      ${badge ? `<span class="tree-status ${gitStatusClass(badge)}">${esc(badge)}</span>` : ""}
+    </button>`;
+    let children = "";
+    if (expanded) {
+      const child = state.workspace.listings[entry.path];
+      if (!child) {
+        children = `<div class="ws-note" style="--depth:${depth + 1}">Cargando…</div>`;
+      } else if (child.error) {
+        children = `<div class="ws-note error" style="--depth:${depth + 1}">${esc(child.error)}<button class="link-button" data-action="workspace-retry" data-path="${esc(entry.path)}">Reintentar</button></div>`;
+      } else {
+        children = treeRowsHtml(entry.path, depth + 1, badges);
+      }
+    }
+    return row + children;
+  }).join("");
+  const note = listing.truncated
+    ? `<div class="ws-note" style="--depth:${depth}">Se muestran solo los primeros 2000 elementos.</div>`
+    : "";
+  return rows + note;
+}
+
+function treePanelHtml() {
+  const root = state.workspace.listings[""];
+  if (!root) return `<div class="ws-note">Cargando archivos…</div>`;
+  if (root.error) {
+    return `<div class="ws-note error">${esc(root.error)}<button class="link-button" data-action="workspace-retry" data-path="">Reintentar</button></div>`;
+  }
+  return `<div class="file-tree">${treeRowsHtml("", 0, workspaceGitBadges())}</div>`;
+}
+
+function editorNotice(message, reveal = false) {
+  return `<div class="editor-empty">
+    <div class="empty-art">${icon("file")}</div>
+    <h3>Vista previa no disponible</h3>
+    <p>${esc(message)}</p>
+    ${reveal ? `<div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-reveal">${icon("external")} Mostrar en el Explorador</button></div>` : ""}
+  </div>`;
+}
+
+function codeHtml(text, truncated) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const shown = lines.slice(0, 6000);
+  const rows = shown.map((line, index) => `<div class="code-line"><span class="code-ln">${index + 1}</span><span class="code-text">${esc(line) || " "}</span></div>`).join("");
+  const note = truncated || lines.length > 6000
+    ? `<div class="editor-notice">Vista parcial: el archivo es demasiado grande. Abre la carpeta para verlo completo.</div>`
+    : "";
+  return `<div class="code-scroll"><div class="code-view">${rows}</div></div>${note}`;
+}
+
+function diffHtml(text, truncated) {
+  const lines = String(text ?? "").split(/\r?\n/);
+  const shown = lines.slice(0, 6000);
+  const rows = shown.map((line, index) => {
+    let cls = "ctx";
+    if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ")
+      || line.startsWith("index ") || line.startsWith("new file ") || line.startsWith("deleted file ")
+      || line.startsWith("similarity ") || line.startsWith("rename ")) {
+      cls = "meta";
+    } else if (line.startsWith("@@")) {
+      cls = "hunk";
+    } else if (line.startsWith("+")) {
+      cls = "add";
+    } else if (line.startsWith("-")) {
+      cls = "del";
+    }
+    return `<div class="diff-line ${cls}"><span class="diff-ln">${index + 1}</span><span class="diff-text">${esc(line) || " "}</span></div>`;
+  }).join("");
+  const note = truncated || lines.length > 6000
+    ? `<div class="editor-notice">Diff truncado por tamaño.</div>`
+    : "";
+  return `<div class="code-scroll"><div class="diff-view">${rows}</div></div>${note}`;
+}
+
+function previewBodyHtml() {
+  const ws = state.workspace;
+  if (ws.previewLoading || (!ws.preview && !ws.previewError)) {
+    return `<div class="editor-loading"><span class="boot-spinner"></span><p>Abriendo archivo…</p></div>`;
+  }
+  if (ws.previewError) {
+    return `<div class="editor-empty">
+      <div class="empty-art">${icon("alert")}</div>
+      <h3>No se pudo abrir el archivo</h3>
+      <p>${esc(ws.previewError)}</p>
+      <div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-reload-file">${icon("refresh")} Reintentar</button></div>
+    </div>`;
+  }
+  const preview = ws.preview;
+  if (!preview) return "";
+  if (preview.kind === "image") {
+    return `<div class="image-preview"><img src="${esc(preview.dataUrl)}" alt="${esc(preview.name)}" /></div>`;
+  }
+  if (preview.kind === "binary") {
+    return editorNotice("Este archivo es binario y no se puede mostrar como texto.", true);
+  }
+  if (preview.kind === "too_large") {
+    return editorNotice(`El archivo pesa ${fmtBytes(preview.size)} y supera el límite de vista previa.`, true);
+  }
+  if (!preview.content) {
+    return `<div class="editor-empty"><div class="empty-art">${icon("file")}</div><h3>Archivo vacío</h3><p>No hay contenido para mostrar.</p></div>`;
+  }
+  return codeHtml(preview.content, preview.truncated);
+}
+
+function diffBodyHtml() {
+  const ws = state.workspace;
+  if (ws.diffLoading || (!ws.diff && !ws.diffError)) {
+    return `<div class="editor-loading"><span class="boot-spinner"></span><p>Calculando diferencias…</p></div>`;
+  }
+  if (ws.diffError) {
+    return `<div class="editor-empty">
+      <div class="empty-art">${icon("alert")}</div>
+      <h3>No se pudo leer el diff</h3>
+      <p>${esc(ws.diffError)}</p>
+      <div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-diff" data-path="${esc(ws.activeDiff?.path || "")}" data-staged="${ws.activeDiff?.staged ? 1 : 0}" data-untracked="${ws.activeDiff?.untracked ? 1 : 0}" data-status="${esc(ws.activeDiff?.status || "")}">${icon("refresh")} Reintentar</button></div>
+    </div>`;
+  }
+  if (!ws.diff?.text) {
+    return `<div class="editor-empty"><div class="empty-art">${icon("check")}</div><h3>Sin diferencias</h3><p>Git no encontró cambios de texto para este archivo.</p></div>`;
+  }
+  return diffHtml(ws.diff.text, ws.diff.truncated);
+}
+
+function editorPanelHtml() {
+  const ws = state.workspace;
+  if (ws.activeDiff) {
+    const file = ws.activeDiff;
+    const kindLabel = file.staged ? "Preparado" : file.untracked ? "Sin seguimiento" : "Cambio";
+    const kindClass = file.staged ? "green" : file.untracked ? "accent" : "orange";
+    return `<div class="editor-head">
+      <div class="editor-path" title="${esc(file.path)}">${icon(file.untracked ? "file" : "branch", "editor-kind")}<strong>${esc(baseName(file.path))}</strong><span class="editor-sub">${esc(file.path)}</span></div>
+      <div class="editor-actions">
+        <span class="badge ${kindClass}">${kindLabel}</span>
+        <button class="icon-button icon-button-sm" data-action="workspace-copy-diff" title="Copiar diff">${icon("copy")}</button>
+      </div>
+    </div>
+    <div class="editor-body">${diffBodyHtml()}</div>`;
+  }
+  if (!ws.activeFile) {
+    return `<div class="editor-body">
+      <div class="editor-empty">
+        <div class="empty-art">${icon("code")}</div>
+        <h3>Selecciona un archivo</h3>
+        <p>Explora las carpetas del proyecto para leer el código sin salir de Tero.</p>
+        <div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-tab" data-tab="git">${icon("branch")} Ver cambios Git</button></div>
+      </div>
+    </div>`;
+  }
+  const preview = ws.preview;
+  const segments = ws.activeFile.split("/");
+  const breadcrumb = segments.map((segment, index) => {
+    const last = index === segments.length - 1;
+    return `${index ? '<span class="sep">/</span>' : ""}<span class="seg ${last ? "last" : ""}">${esc(segment)}</span>`;
+  }).join("");
+  return `<div class="editor-head">
+    <div class="editor-path" title="${esc(ws.activeFile)}">${icon("file", "editor-kind")}${breadcrumb}</div>
+    <div class="editor-actions">
+      ${preview ? `<span class="editor-meta">${esc(preview.language)} · ${fmtBytes(preview.size)}${preview.modified ? ` · ${esc(dateTime(preview.modified))}` : ""}</span>` : ""}
+      <button class="icon-button icon-button-sm" data-action="workspace-copy-path" title="Copiar ruta">${icon("copy")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-reveal" title="Mostrar en el Explorador">${icon("external")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-reload-file" title="Recargar archivo">${icon("refresh")}</button>
+    </div>
+  </div>
+  <div class="editor-body">${previewBodyHtml()}</div>`;
+}
+
+function renderWorkspace(resetScroll = false) {
+  const host = $("#view-workspace");
+  if (!host || !state.config) return;
+  const project = ensureWorkspaceProject();
+  if (!project) {
+    host.innerHTML = `<div class="empty">
+      <div class="empty-art">${icon("tree")}</div>
+      <h3>Sin proyectos para explorar</h3>
+      <p>Agrega una carpeta para ver sus archivos y el estado de Git desde Tero.</p>
+      <div class="empty-actions"><button class="btn btn-primary" data-action="add-project">${icon("plus")} Elegir carpeta</button></div>
+    </div>`;
+    return;
+  }
+
+  const panel = $(".ws-panel");
+  const previousScroll = !resetScroll && panel ? panel.scrollTop : 0;
+  const ws = state.workspace;
+  const git = ws.git;
+  const changed = workspaceChangedCount(git);
+  const branch = git?.repo && !git.error
+    ? `<span class="ws-branch" title="${esc(git.root || project.path)}">${icon("branch")}<span class="ws-branch-name">${esc(git.branch === "(detached)" ? "HEAD desacoplado" : git.branch || "sin rama")}</span>${(git.ahead || git.behind) ? `<span class="ws-ab">↑${git.ahead} ↓${git.behind}</span>` : ""}</span>`
+    : "";
+  const projectOptions = sortedProjects().map((item) => `<option value="${esc(item.id)}" ${item.id === project.id ? "selected" : ""}>${esc(item.name)}</option>`).join("");
+
+  host.innerHTML = `<div class="workspace-shell">
+    <div class="workspace-toolbar">
+      <div class="workspace-project">
+        <div class="workspace-project-icon" style="color:${esc(project.color || "#0A84FF")};background:${softColor(project.color)}">${icon("folder")}</div>
+        <select class="select workspace-select" id="workspace-project" title="Cambiar proyecto">${projectOptions}</select>
+        <span class="workspace-project-path" title="${esc(project.path)}">${esc(project.path)}</span>
+      </div>
+      <div class="workspace-tools">
+        ${branch}
+        <button class="icon-button" data-action="workspace-refresh" title="Actualizar archivos y cambios">${icon("refresh")}</button>
+        <button class="btn btn-secondary btn-sm" data-action="workspace-reveal-root">${icon("external")} Abrir carpeta</button>
+      </div>
+    </div>
+    <div class="workspace-body">
+      <aside class="workspace-side">
+        <div class="ws-tabs">
+          <button class="ws-tab ${ws.tab === "files" ? "active" : ""}" data-action="workspace-tab" data-tab="files">${icon("tree")} Archivos</button>
+          <button class="ws-tab ${ws.tab === "git" ? "active" : ""}" data-action="workspace-tab" data-tab="git">${icon("branch")} Cambios ${changed ? `<span class="ws-count">${changed}</span>` : ""}</button>
+        </div>
+        <div class="ws-panel">${ws.tab === "git" ? gitPanelHtml() : treePanelHtml()}</div>
+      </aside>
+      <section class="workspace-editor">${editorPanelHtml()}</section>
+    </div>
+  </div>`;
+
+  requestAnimationFrame(() => {
+    const next = $(".ws-panel");
+    if (next && previousScroll) next.scrollTop = previousScroll;
+  });
+}
+
+async function loadWorkspaceDir(rel, force = false) {
+  const project = workspaceProject();
+  if (!project) return;
+  const ws = state.workspace;
+  const existing = ws.listings[rel];
+  if (existing?.loading) return;
+  if (existing && !existing.error && !force) return;
+  const epoch = ws.epoch;
+  ws.listings[rel] = { ...(existing || {}), loading: true, error: null };
+  renderWorkspace();
+  try {
+    const listing = await api("workspace_list", { projectId: project.id, path: rel });
+    if (epoch !== state.workspace.epoch) return;
+    state.workspace.listings[rel] = {
+      entries: listing.entries || [],
+      truncated: !!listing.truncated,
+      loading: false,
+      error: null,
+    };
+  } catch (error) {
+    if (epoch !== state.workspace.epoch) return;
+    state.workspace.listings[rel] = {
+      entries: existing?.entries || [],
+      truncated: false,
+      loading: false,
+      error: errMessage(error),
+    };
+  }
+  renderWorkspace();
+}
+
+async function loadWorkspaceGit(force = false) {
+  const project = workspaceProject();
+  if (!project) return;
+  const ws = state.workspace;
+  if (ws.gitLoading) return;
+  if (ws.git && !force && Date.now() - ws.lastGitAt < 4000) return;
+  const epoch = ws.epoch;
+  const token = ++ws.gitToken;
+  ws.gitLoading = true;
+  ws.gitError = null;
+  renderWorkspace();
+  try {
+    const git = await api("workspace_git_status", { projectId: project.id });
+    if (epoch !== state.workspace.epoch || token !== state.workspace.gitToken) return;
+    state.workspace.git = git;
+    state.workspace.lastGitAt = Date.now();
+  } catch (error) {
+    if (epoch !== state.workspace.epoch || token !== state.workspace.gitToken) return;
+    state.workspace.gitError = errMessage(error);
+  } finally {
+    if (epoch === state.workspace.epoch && token === state.workspace.gitToken) {
+      state.workspace.gitLoading = false;
+      renderWorkspace();
+    }
+  }
+}
+
+function enterWorkspace() {
+  const project = ensureWorkspaceProject();
+  if (!project) {
+    renderWorkspace(true);
+    return;
+  }
+  if (!state.workspace.listings[""]) loadWorkspaceDir("");
+  if (!state.workspace.git && !state.workspace.gitLoading) loadWorkspaceGit();
+  else if (Date.now() - state.workspace.lastGitAt > 8000) loadWorkspaceGit();
+  renderWorkspace();
+}
+
+function workspaceProjectChanged(id) {
+  if (!id || id === state.workspace.projectId) return;
+  resetWorkspace(id);
+  renderWorkspace(true);
+  loadWorkspaceDir("");
+  loadWorkspaceGit(true);
+}
+
+function openWorkspaceForProject(projectId) {
+  if (!state.config?.projects?.some((p) => p.id === projectId)) return;
+  if (state.workspace.projectId !== projectId) resetWorkspace(projectId);
+  switchView("workspace");
+}
+
+async function openWorkspaceFile(path) {
+  const project = workspaceProject();
+  if (!project || !path) return;
+  const ws = state.workspace;
+  const epoch = ws.epoch;
+  const token = ++ws.previewToken;
+  ws.activeFile = path;
+  ws.activeDiff = null;
+  ws.diff = null;
+  ws.diffError = null;
+  ws.preview = null;
+  ws.previewError = null;
+  ws.previewLoading = true;
+  renderWorkspace();
+  try {
+    const preview = await api("workspace_read_file", { projectId: project.id, path });
+    if (epoch !== state.workspace.epoch || token !== state.workspace.previewToken) return;
+    state.workspace.preview = preview;
+  } catch (error) {
+    if (epoch !== state.workspace.epoch || token !== state.workspace.previewToken) return;
+    state.workspace.previewError = errMessage(error);
+  } finally {
+    if (epoch === state.workspace.epoch && token === state.workspace.previewToken) {
+      state.workspace.previewLoading = false;
+      renderWorkspace();
+    }
+  }
+}
+
+async function openWorkspaceDiff(file) {
+  const project = workspaceProject();
+  if (!project || !file?.path) return;
+  const ws = state.workspace;
+  const epoch = ws.epoch;
+  const token = ++ws.diffToken;
+  ws.tab = "git";
+  ws.activeDiff = {
+    path: file.path,
+    staged: !!file.staged,
+    untracked: !!file.untracked,
+    status: file.status || "",
+  };
+  ws.activeFile = null;
+  ws.preview = null;
+  ws.previewError = null;
+  ws.diff = null;
+  ws.diffError = null;
+  ws.diffLoading = true;
+  renderWorkspace();
+  try {
+    const diff = await api("workspace_git_diff", {
+      projectId: project.id,
+      path: file.path,
+      staged: !!file.staged,
+      untracked: !!file.untracked,
+    });
+    if (epoch !== state.workspace.epoch || token !== state.workspace.diffToken) return;
+    state.workspace.diff = diff;
+  } catch (error) {
+    if (epoch !== state.workspace.epoch || token !== state.workspace.diffToken) return;
+    state.workspace.diffError = errMessage(error);
+  } finally {
+    if (epoch === state.workspace.epoch && token === state.workspace.diffToken) {
+      state.workspace.diffLoading = false;
+      renderWorkspace();
+    }
+  }
+}
+
+async function toggleWorkspaceEntry(path, isDir) {
+  if (isDir) {
+    if (state.workspace.expanded.has(path)) {
+      state.workspace.expanded.delete(path);
+      renderWorkspace();
+    } else {
+      state.workspace.expanded.add(path);
+      renderWorkspace();
+      if (!state.workspace.listings[path]) loadWorkspaceDir(path);
+    }
+    return;
+  }
+  await openWorkspaceFile(path);
+}
+
+async function refreshWorkspaceView() {
+  const project = workspaceProject();
+  if (!project) return;
+  const directories = ["", ...Array.from(state.workspace.expanded)];
+  await Promise.all(directories.map((directory) => loadWorkspaceDir(directory, true)));
+  await loadWorkspaceGit(true);
+  const ws = state.workspace;
+  if (ws.activeDiff) {
+    await openWorkspaceDiff(ws.activeDiff);
+  } else if (ws.activeFile) {
+    await openWorkspaceFile(ws.activeFile);
+  }
+}
+
+function workspaceAbsolutePath(relative) {
+  const project = workspaceProject();
+  if (!project || !relative) return "";
+  const base = project.path.replaceAll("\\", "/").replace(/\/+$/, "");
+  return `${base}/${relative}`;
+}
+
+async function revealWorkspacePath(relative) {
+  const project = workspaceProject();
+  if (!project) return;
+  try {
+    await api("workspace_reveal", { projectId: project.id, path: relative || "" });
+  } catch (error) {
+    toast(errMessage(error), "error");
+  }
 }
 
 // ---------- Terminal ----------
@@ -1539,6 +2175,7 @@ function switchView(view) {
   $$(".view").forEach((section) => section.classList.toggle("active", section.id === `view-${view}`));
   renderSidebar();
   if (view === "sessions") loadSessions();
+  if (view === "workspace") enterWorkspace();
   if (view === "terminal") {
     requestAnimationFrame(() => {
       updateActivePaneVisibility();
@@ -1647,6 +2284,48 @@ function bindEvents() {
       case "edit-project":
         openProjectModal(actionEl.dataset.project);
         break;
+      case "open-workspace":
+        openWorkspaceForProject(actionEl.dataset.project);
+        break;
+      case "workspace-tab":
+        state.workspace.tab = actionEl.dataset.tab === "git" ? "git" : "files";
+        if (state.workspace.tab === "git" && !state.workspace.git && !state.workspace.gitLoading) {
+          loadWorkspaceGit();
+        }
+        renderWorkspace(true);
+        break;
+      case "workspace-entry":
+        await toggleWorkspaceEntry(actionEl.dataset.path, actionEl.dataset.dir === "1");
+        break;
+      case "workspace-retry":
+        await loadWorkspaceDir(actionEl.dataset.path || "", true);
+        break;
+      case "workspace-diff":
+        await openWorkspaceDiff({
+          path: actionEl.dataset.path,
+          staged: actionEl.dataset.staged === "1",
+          untracked: actionEl.dataset.untracked === "1",
+          status: actionEl.dataset.status,
+        });
+        break;
+      case "workspace-refresh":
+        await refreshWorkspaceView();
+        break;
+      case "workspace-reveal-root":
+        await openStoredPath(workspaceProject()?.path);
+        break;
+      case "workspace-reveal":
+        await revealWorkspacePath(state.workspace.activeFile);
+        break;
+      case "workspace-copy-path":
+        copyText(workspaceAbsolutePath(state.workspace.activeFile) || state.workspace.activeFile || "");
+        break;
+      case "workspace-copy-diff":
+        copyText(state.workspace.diff?.text || "");
+        break;
+      case "workspace-reload-file":
+        if (state.workspace.activeFile) await openWorkspaceFile(state.workspace.activeFile);
+        break;
       case "save-project-modal":
         await saveProjectModal();
         break;
@@ -1719,6 +2398,8 @@ function bindEvents() {
       await updateSettings({ scrollback: Number(target.value) || 5000 });
     } else if (target.id === "setting-autostart") {
       await toggleAutostart(target.checked);
+    } else if (target.id === "workspace-project") {
+      workspaceProjectChanged(target.value);
     }
   });
 
@@ -1742,6 +2423,11 @@ function bindEvents() {
   });
 
   document.addEventListener("keydown", (event) => {
+    if (event.ctrlKey && event.shiftKey && event.code === "KeyE") {
+      event.preventDefault();
+      switchView("workspace");
+      return;
+    }
     if (event.key !== "Escape") return;
     if (!$("#confirm-modal").classList.contains("hidden")) {
       closeConfirm();
@@ -1767,9 +2453,39 @@ function bindEvents() {
       resizeTimer = setTimeout(fitActiveTerminal, 90);
     }
   });
+  window.addEventListener("focus", () => {
+    if (state.activeView === "workspace" && Date.now() - state.workspace.lastGitAt > 4000) {
+      loadWorkspaceGit();
+    }
+  });
 }
 
 function bindTauriEvents() {
+  const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
+  if (appWindow?.onCloseRequested) {
+    appWindow.onCloseRequested((event) => {
+      if (state.allowClose) return;
+      const active = state.terminals.filter((tab) => !tab.exited).length;
+      if (!active) {
+        state.allowClose = true;
+        return;
+      }
+      event.preventDefault();
+      openConfirm(
+        "Cerrar Tero",
+        `Hay ${active} terminal${active === 1 ? "" : "es"} con un proceso activo. Al cerrar Tero también se cerrarán.`,
+        async () => {
+          state.allowClose = true;
+          try {
+            await appWindow.close();
+          } catch {
+            state.allowClose = false;
+          }
+        }
+      );
+    });
+  }
+
   listen("pty-output", (event) => {
     const { id, data } = event.payload || {};
     if (id && data) handlePtyOutput(id, data);

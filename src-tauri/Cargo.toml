@@ -1,6 +1,6 @@
 [package]
 name = "tero"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tero - la forma facil de usar OpenCode en Windows"
 authors = ["Tero"]
 edition = "2021"
