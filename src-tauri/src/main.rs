@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commands;
+mod document;
+mod github;
 mod models;
 mod opencode;
 mod pty;
+mod shell;
 mod state;
 mod store;
 mod telemetry;
@@ -32,6 +35,11 @@ fn main() {
             commands::opencode_install,
             commands::opencode_open_folder,
             commands::open_path,
+            commands::open_url,
+            commands::github_status,
+            commands::github_connect,
+            commands::github_refresh,
+            commands::github_disconnect,
             commands::pty_spawn,
             commands::pty_write,
             commands::pty_resize,
@@ -39,6 +47,8 @@ fn main() {
             commands::pty_active,
             commands::workspace_list,
             commands::workspace_read_file,
+            commands::workspace_save,
+            commands::workspace_open,
             commands::workspace_git_status,
             commands::workspace_git_diff,
             commands::workspace_reveal,

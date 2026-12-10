@@ -1,4 +1,5 @@
-use crate::models::{Config, OpenCodeStatus};
+use crate::github;
+use crate::models::{Config, GithubStatus, OpenCodeStatus};
 use crate::opencode;
 use crate::store;
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     pub opencode_dir: PathBuf,
     pub config: Mutex<Config>,
+    pub github: Mutex<GithubStatus>,
     pub downloading: AtomicBool,
     pub download_error: Mutex<Option<String>>,
 }
@@ -21,11 +23,13 @@ impl AppState {
         let config = store::load_config(&config_path);
         let data_dir = store::data_dir();
         let opencode_dir = store::opencode_dir();
+        let github = github::load_saved_status(&data_dir);
         Ok(Self {
             config_path,
             data_dir,
             opencode_dir,
             config: Mutex::new(config),
+            github: Mutex::new(github),
             downloading: AtomicBool::new(false),
             download_error: Mutex::new(None),
         })
@@ -36,6 +40,19 @@ impl AppState {
             .lock()
             .map(|c| c.clone())
             .unwrap_or_default()
+    }
+
+    pub fn github_snapshot(&self) -> GithubStatus {
+        self.github
+            .lock()
+            .map(|status| status.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_github(&self, status: GithubStatus) {
+        if let Ok(mut guard) = self.github.lock() {
+            *guard = status;
+        }
     }
 
     pub fn save(&self, config: &Config) -> Result<(), String> {

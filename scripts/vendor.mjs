@@ -19,4 +19,11 @@ function copy(from, to) {
 copy("@xterm/xterm/lib/xterm.js", "xterm/xterm.js");
 copy("@xterm/xterm/css/xterm.css", "xterm/xterm.css");
 copy("@xterm/addon-fit/lib/addon-fit.js", "xterm/addon-fit.js");
+copy("pdfjs-dist/build/pdf.min.mjs", "pdfjs/pdf.min.mjs");
+copy("pdfjs-dist/build/pdf.worker.min.mjs", "pdfjs/pdf.worker.min.mjs");
+copy("pdfjs-dist/LICENSE", "pdfjs/LICENSE");
+copy("pdfjs-dist/standard_fonts", "pdfjs/standard_fonts");
+copy("pdfjs-dist/cmaps", "pdfjs/cmaps");
+copy("pdfjs-dist/wasm", "pdfjs/wasm");
+copy("pdfjs-dist/iccs", "pdfjs/iccs");
 console.log("Dependencias del frontend copiadas a app/vendor/");

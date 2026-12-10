@@ -1,9 +1,11 @@
+use crate::github;
 use crate::models::{
-    Bootstrap, Config, FilePreview, FsListing, GitDiff, GitStatus, ProjectUpdate, SessionRow,
-    SettingsUpdate, UsageSummary,
+    Bootstrap, Config, FilePreview, FsListing, GitDiff, GitStatus, GithubStatus, ProjectUpdate,
+    SessionRow, SettingsUpdate, UsageSummary,
 };
 use crate::opencode;
 use crate::pty::{self, PtyManager};
+use crate::shell;
 use crate::state::AppState;
 use crate::store;
 use crate::telemetry;
@@ -53,6 +55,7 @@ pub fn bootstrap(state: State<'_, AppState>) -> Result<Bootstrap, String> {
     Ok(Bootstrap {
         config,
         opencode,
+        github: state.github_snapshot(),
         usage,
         sessions,
         app_version: env!("CARGO_PKG_VERSION").into(),
@@ -277,6 +280,42 @@ pub fn open_path(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    shell::open_url(&url)
+}
+
+#[tauri::command]
+pub fn github_status(state: State<'_, AppState>) -> GithubStatus {
+    state.github_snapshot()
+}
+
+#[tauri::command(async)]
+pub fn github_connect(state: State<'_, AppState>, token: String) -> Result<GithubStatus, String> {
+    let token = token.trim().to_string();
+    let status = github::validate_token(&token)?;
+    github::save(&state.data_dir, &status, &token)?;
+    state.set_github(status.clone());
+    Ok(status)
+}
+
+#[tauri::command(async)]
+pub fn github_refresh(state: State<'_, AppState>) -> Result<GithubStatus, String> {
+    let token = github::load_token(&state.data_dir)?;
+    let status = github::validate_token(&token)?;
+    github::save(&state.data_dir, &status, &token)?;
+    state.set_github(status.clone());
+    Ok(status)
+}
+
+#[tauri::command]
+pub fn github_disconnect(state: State<'_, AppState>) -> GithubStatus {
+    github::clear(&state.data_dir);
+    let status = GithubStatus::default();
+    state.set_github(status.clone());
+    status
+}
+
+#[tauri::command]
 pub fn pty_spawn(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -382,6 +421,26 @@ pub fn workspace_read_file(
     path: String,
 ) -> Result<FilePreview, String> {
     workspace::read_file(&state, &project_id, &path)
+}
+
+#[tauri::command(async)]
+pub fn workspace_save(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+    content: String,
+) -> Result<(), String> {
+    workspace::write_file(&state, &project_id, &path, &content)
+}
+
+#[tauri::command(async)]
+pub fn workspace_open(
+    state: State<'_, AppState>,
+    project_id: String,
+    path: String,
+    with_dialog: Option<bool>,
+) -> Result<(), String> {
+    workspace::open_external(&state, &project_id, &path, with_dialog.unwrap_or(false))
 }
 
 #[tauri::command(async)]

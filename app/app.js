@@ -44,8 +44,17 @@ const state = {
   config: null,
   opencode: null,
   usage: null,
-  appVersion: "0.2.0",
+  appVersion: "0.3.0",
   paths: { configDir: "", dataDir: "", opencodeDb: null },
+  github: {
+    connected: false,
+    login: null,
+    name: null,
+    avatarUrl: null,
+    formOpen: false,
+    busy: false,
+    error: null,
+  },
   sessions: [],
   sessionsLoaded: false,
   sessionsLoading: false,
@@ -70,6 +79,21 @@ const state = {
     previewError: null,
     previewLoading: false,
     previewToken: 0,
+    editing: false,
+    editOriginal: "",
+    editDraft: "",
+    editDirty: false,
+    editSaving: false,
+    editError: null,
+    pdfDoc: null,
+    pdfPath: null,
+    pdfLoading: false,
+    pdfError: null,
+    pdfPage: 1,
+    pdfPages: 0,
+    pdfZoom: 1,
+    pdfToken: 0,
+    pdfRenderTask: null,
     activeDiff: null,
     diff: null,
     diffError: null,
@@ -89,6 +113,7 @@ let workspaceEpoch = 0;
 let downloadHideTimer = null;
 let usageRefreshTimer = null;
 let resizeTimer = null;
+let pdfjsModulePromise = null;
 const ptyOutputBuffer = new Map();
 const ptyExitPending = new Set();
 
@@ -195,6 +220,19 @@ function errMessage(error) {
   return String(error || "Ocurrió un error inesperado.");
 }
 
+function applyGithubStatus(status) {
+  if (!status) return;
+  const connected = !!status.connected;
+  state.github.connected = connected;
+  state.github.login = status.login || null;
+  state.github.name = status.name || null;
+  state.github.avatarUrl = status.avatarUrl || null;
+  if (connected) {
+    state.github.formOpen = false;
+    state.github.error = null;
+  }
+}
+
 async function api(command, args = {}) {
   return invoke(command, args);
 }
@@ -286,6 +324,7 @@ async function init() {
     const data = await api("bootstrap");
     state.config = data.config;
     state.opencode = data.opencode;
+    applyGithubStatus(data.github);
     state.usage = data.usage;
     state.sessions = data.sessions || [];
     state.sessionsLoaded = false;
@@ -757,6 +796,56 @@ function opencodeStatusCard() {
     </div>`;
 }
 
+function githubCard() {
+  const gh = state.github;
+  const dot = gh.connected ? "ok" : "";
+  return `
+    <div class="card card-pad settings-card">
+      <div class="card-head">
+        <div><h3>Cuenta de GitHub</h3><p>Autentica Git y repositorios privados.</p></div>
+        <span class="status-dot ${dot}"></span>
+      </div>
+      ${gh.connected ? `
+        <div class="github-account">
+          ${gh.avatarUrl
+            ? `<img class="github-avatar" src="${esc(gh.avatarUrl)}" alt="" referrerpolicy="no-referrer" />`
+            : `<div class="github-avatar placeholder">${icon("github")}</div>`}
+          <div class="github-main">
+            <strong>@${esc(gh.login || "conectado")}</strong>
+            <span>${esc(gh.name || "Cuenta conectada")}</span>
+          </div>
+          <span class="badge badge-ok">${icon("check")} Conectado</span>
+        </div>
+        <p class="field-hint" style="margin-top:10px">El token se guarda cifrado con Windows en tu equipo. Tero no lo comparte con OpenCode.</p>
+        ${gh.error ? `<p class="field-error">${esc(gh.error)}</p>` : ""}
+        <div class="settings-actions">
+          <button class="btn btn-secondary btn-sm" data-action="github-refresh" ${gh.busy ? "disabled" : ""}>${icon("refresh")} Comprobar conexión</button>
+          <button class="btn btn-danger btn-sm" data-action="github-disconnect" ${gh.busy ? "disabled" : ""}>${icon("trash")} Desconectar</button>
+        </div>
+      ` : gh.formOpen ? `
+        <div class="github-login">
+          <div class="field">
+            <label for="github-token">Token de acceso personal</label>
+            <input class="input" id="github-token" type="password" placeholder="ghp_… o github_pat_…" autocomplete="off" spellcheck="false" ${gh.busy ? "disabled" : ""} />
+            <p class="field-hint">Crea un token clásico con el permiso <code>repo</code>, o uno fine-grained con acceso a tus repositorios. Se guardará cifrado en este equipo.</p>
+          </div>
+          ${gh.error ? `<p class="field-error">${esc(gh.error)}</p>` : ""}
+          <div class="settings-actions">
+            <button class="btn btn-primary btn-sm" data-action="github-connect" ${gh.busy ? "disabled" : ""}>${gh.busy ? "Conectando…" : `${icon("github")} Conectar cuenta`}</button>
+            <button class="btn btn-secondary btn-sm" data-action="github-token-help" ${gh.busy ? "disabled" : ""}>${icon("external")} Crear token</button>
+            <button class="btn btn-quiet btn-sm" data-action="github-cancel" ${gh.busy ? "disabled" : ""}>Cancelar</button>
+          </div>
+        </div>
+      ` : `
+        <p class="field-hint" style="margin-top:2px">Conecta tu cuenta para autenticar operaciones Git y acceder a repositorios privados desde Tero.</p>
+        ${gh.error ? `<p class="field-error">${esc(gh.error)}</p>` : ""}
+        <div class="settings-actions">
+          <button class="btn btn-primary btn-sm" data-action="github-login">${icon("github")} Conectar GitHub</button>
+        </div>
+      `}
+    </div>`;
+}
+
 function renderSettings() {
   const config = state.config;
   const theme = config.theme || "system";
@@ -812,6 +901,7 @@ function renderSettings() {
       </div>
 
       <div>
+        ${githubCard()}
         ${opencodeStatusCard()}
         <div class="card card-pad settings-card">
           <div class="card-head"><div><h3>Datos</h3><p>Todo se guarda en tu equipo.</p></div></div>
@@ -828,7 +918,7 @@ function renderSettings() {
         <div class="card card-pad settings-card">
           <div class="card-head"><div><h3>Acerca de Tero</h3><p>Rápido, local y hecho para Windows.</p></div></div>
           <div class="kv">
-            <div class="kv-row"><span>Versión</span><span>${esc(state.appVersion || "0.2.0")}</span></div>
+            <div class="kv-row"><span>Versión</span><span>${esc(state.appVersion || "0.3.0")}</span></div>
             <div class="kv-row"><span>OpenCode</span><span>${status.installed ? esc(status.version || "Instalado") : "No instalado"}</span></div>
             <div class="kv-row"><span>Privacidad</span><span>Sin telemetría</span></div>
           </div>
@@ -1190,6 +1280,7 @@ async function refreshAll(showToast = false) {
     const data = await api("bootstrap");
     state.config = data.config;
     state.opencode = data.opencode;
+    applyGithubStatus(data.github);
     state.usage = data.usage;
     state.sessions = data.sessions || [];
     state.sessionsLoaded = false;
@@ -1264,6 +1355,21 @@ function resetWorkspace(projectId = null) {
     previewError: null,
     previewLoading: false,
     previewToken: 0,
+    editing: false,
+    editOriginal: "",
+    editDraft: "",
+    editDirty: false,
+    editSaving: false,
+    editError: null,
+    pdfDoc: null,
+    pdfPath: null,
+    pdfLoading: false,
+    pdfError: null,
+    pdfPage: 1,
+    pdfPages: 0,
+    pdfZoom: 1,
+    pdfToken: 0,
+    pdfRenderTask: null,
     activeDiff: null,
     diff: null,
     diffError: null,
@@ -1354,6 +1460,17 @@ function gitGroupHtml(title, files, kind) {
   </div>`;
 }
 
+function githubRepoBanner(git) {
+  if (state.github.connected) return "";
+  const remote = String(git?.remote || "");
+  if (!remote.toLowerCase().includes("github.com")) return "";
+  return `<div class="github-git-prompt">
+    <span class="github-git-icon">${icon("github")}</span>
+    <div><strong>Repositorio de GitHub</strong><span>Conecta tu cuenta para autenticar Git y acceder a repositorios privados.</span></div>
+    <button class="btn btn-primary btn-sm" data-action="github-login">Conectar</button>
+  </div>`;
+}
+
 function gitPanelHtml() {
   const ws = state.workspace;
   if (ws.gitLoading && !ws.git) {
@@ -1381,9 +1498,10 @@ function gitPanelHtml() {
       <p>Abre un proyecto que ya use Git o inicializa un repositorio desde la terminal del proyecto.</p>
     </div>`;
   }
+  const banner = githubRepoBanner(git);
   const total = workspaceChangedCount(git);
   if (!total) {
-    return `<div class="ws-empty">
+    return `${banner}<div class="ws-empty">
       ${icon("check")}
       <strong>Sin cambios pendientes</strong>
       <p>El árbol de trabajo está limpio en ${esc(git.branch || "la rama actual")}.</p>
@@ -1392,7 +1510,7 @@ function gitPanelHtml() {
   const note = git.truncated
     ? `<div class="ws-note">Se muestran solo los primeros cambios del repositorio.</div>`
     : "";
-  return `${gitGroupHtml("Preparados", git.staged, "staged")}
+  return `${banner}${gitGroupHtml("Preparados", git.staged, "staged")}
     ${gitGroupHtml("Cambios", git.unstaged, "unstaged")}
     ${gitGroupHtml("Sin seguimiento", git.untracked, "untracked")}
     ${note}`;
@@ -1445,12 +1563,17 @@ function treePanelHtml() {
   return `<div class="file-tree">${treeRowsHtml("", 0, workspaceGitBadges())}</div>`;
 }
 
-function editorNotice(message, reveal = false) {
+function editorNotice(message, reveal = false, path = null) {
+  const target = path || state.workspace.activeFile;
   return `<div class="editor-empty">
     <div class="empty-art">${icon("file")}</div>
     <h3>Vista previa no disponible</h3>
     <p>${esc(message)}</p>
-    ${reveal ? `<div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-reveal">${icon("external")} Mostrar en el Explorador</button></div>` : ""}
+    ${target ? `<div class="empty-actions">
+      <button class="btn btn-secondary btn-sm" data-action="workspace-open" data-path="${esc(target)}">${icon("external")} Abrir</button>
+      <button class="btn btn-secondary btn-sm" data-action="workspace-open-with" data-path="${esc(target)}">${icon("more")} Abrir con…</button>
+      ${reveal ? `<button class="btn btn-secondary btn-sm" data-action="workspace-reveal" data-path="${esc(target)}">${icon("folder")} Mostrar en el Explorador</button>` : ""}
+    </div>` : ""}
   </div>`;
 }
 
@@ -1462,6 +1585,55 @@ function codeHtml(text, truncated) {
     ? `<div class="editor-notice">Vista parcial: el archivo es demasiado grande. Abre la carpeta para verlo completo.</div>`
     : "";
   return `<div class="code-scroll"><div class="code-view">${rows}</div></div>${note}`;
+}
+
+function tablePreviewHtml(table, truncated) {
+  const headers = table?.headers || [];
+  const rows = table?.rows || [];
+  if (!headers.length && !rows.length) {
+    return `<div class="editor-empty"><div class="empty-art">${icon("file")}</div><h3>Archivo vacío</h3><p>No hay filas para mostrar.</p></div>`;
+  }
+  const head = `<tr><th class="csv-index">#</th>${headers.map((value) => `<th title="${esc(value)}">${esc(value) || "—"}</th>`).join("")}</tr>`;
+  const body = rows.map((row, index) => `<tr><td class="csv-index">${index + 1}</td>${headers.map((_, column) => {
+    const value = row[column] || "";
+    return `<td title="${esc(value)}">${esc(value) || "&nbsp;"}</td>`;
+  }).join("")}</tr>`).join("");
+  const note = truncated
+    ? `<div class="editor-notice">Vista parcial: se muestran como máximo 500 filas y 40 columnas. Delimitador: ${esc(table?.delimiter || "coma")}.</div>`
+    : `<div class="editor-notice compact">${rows.length} ${rows.length === 1 ? "fila" : "filas"} · delimitador: ${esc(table?.delimiter || "coma")}</div>`;
+  return `<div class="table-preview"><div class="table-scroll"><table class="csv-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>${note}</div>`;
+}
+
+function pdfPreviewHtml() {
+  const ws = state.workspace;
+  if (ws.pdfError) {
+    return `<div class="editor-empty">
+      <div class="empty-art">${icon("alert")}</div>
+      <h3>No se pudo mostrar el PDF</h3>
+      <p>${esc(ws.pdfError)}</p>
+      <div class="empty-actions">
+        <button class="btn btn-secondary btn-sm" data-action="workspace-open" data-path="${esc(ws.activeFile || "")}">${icon("external")} Abrir PDF</button>
+        <button class="btn btn-secondary btn-sm" data-action="workspace-reload-file">${icon("refresh")} Reintentar</button>
+      </div>
+    </div>`;
+  }
+  const page = ws.pdfPage || 1;
+  const pages = ws.pdfPages || 0;
+  return `<div class="pdf-preview">
+    <div class="pdf-toolbar">
+      <button class="icon-button icon-button-sm" data-action="pdf-prev" ${page <= 1 ? "disabled" : ""} title="Página anterior">‹</button>
+      <span class="pdf-page">Página ${page}${pages ? ` de ${pages}` : ""}</span>
+      <button class="icon-button icon-button-sm" data-action="pdf-next" ${!pages || page >= pages ? "disabled" : ""} title="Página siguiente">›</button>
+      <span class="pdf-sep"></span>
+      <button class="icon-button icon-button-sm" data-action="pdf-zoom-out" title="Reducir">−</button>
+      <span class="pdf-page">${Math.round((ws.pdfZoom || 1) * 100)}%</span>
+      <button class="icon-button icon-button-sm" data-action="pdf-zoom-in" title="Ampliar">+</button>
+      <button class="btn btn-quiet btn-sm" data-action="pdf-fit">Ajustar</button>
+    </div>
+    <div class="pdf-scroll">
+      ${ws.pdfLoading ? `<div class="pdf-loading"><span class="boot-spinner"></span><p>Cargando PDF…</p></div>` : `<canvas id="pdf-canvas"></canvas>`}
+    </div>
+  </div>`;
 }
 
 function diffHtml(text, truncated) {
@@ -1498,13 +1670,31 @@ function previewBodyHtml() {
       <div class="empty-art">${icon("alert")}</div>
       <h3>No se pudo abrir el archivo</h3>
       <p>${esc(ws.previewError)}</p>
-      <div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-reload-file">${icon("refresh")} Reintentar</button></div>
+      <div class="empty-actions">
+        <button class="btn btn-secondary btn-sm" data-action="workspace-reload-file">${icon("refresh")} Reintentar</button>
+        <button class="btn btn-secondary btn-sm" data-action="workspace-open" data-path="${esc(ws.activeFile || "")}">${icon("external")} Abrir con otra aplicación</button>
+      </div>
     </div>`;
   }
   const preview = ws.preview;
   if (!preview) return "";
+  if (ws.editing) {
+    return `<div class="editor-edit">
+      <textarea id="workspace-textarea" class="editor-textarea" spellcheck="false" autocomplete="off" autocapitalize="off">${esc(ws.editDraft)}</textarea>
+      ${ws.editError ? `<div class="editor-notice error">${esc(ws.editError)}</div>` : ""}
+    </div>`;
+  }
   if (preview.kind === "image") {
     return `<div class="image-preview"><img src="${esc(preview.dataUrl)}" alt="${esc(preview.name)}" /></div>`;
+  }
+  if (preview.kind === "pdf") {
+    return pdfPreviewHtml();
+  }
+  if (preview.kind === "docx") {
+    return `<div class="docx-preview">${preview.html || ""}</div>`;
+  }
+  if (preview.kind === "table") {
+    return tablePreviewHtml(preview.table, preview.truncated);
   }
   if (preview.kind === "binary") {
     return editorNotice("Este archivo es binario y no se puede mostrar como texto.", true);
@@ -1513,9 +1703,15 @@ function previewBodyHtml() {
     return editorNotice(`El archivo pesa ${fmtBytes(preview.size)} y supera el límite de vista previa.`, true);
   }
   if (!preview.content) {
-    return `<div class="editor-empty"><div class="empty-art">${icon("file")}</div><h3>Archivo vacío</h3><p>No hay contenido para mostrar.</p></div>`;
+    const edit = preview.readOnly
+      ? ""
+      : `<div class="empty-actions"><button class="btn btn-secondary btn-sm" data-action="workspace-edit">${icon("edit")} Editar archivo</button></div>`;
+    return `<div class="editor-empty"><div class="empty-art">${icon("file")}</div><h3>Archivo vacío</h3><p>No hay contenido para mostrar.</p>${edit}</div>`;
   }
-  return codeHtml(preview.content, preview.truncated);
+  const readOnly = preview.readOnly
+    ? `<div class="editor-notice compact">Este archivo no está en UTF-8. Se muestra con codificación de Windows y no se puede editar desde Tero. Ábrelo con otra aplicación para modificarlo.</div>`
+    : "";
+  return `${codeHtml(preview.content, preview.truncated)}${readOnly}`;
 }
 
 function diffBodyHtml() {
@@ -1547,6 +1743,8 @@ function editorPanelHtml() {
       <div class="editor-path" title="${esc(file.path)}">${icon(file.untracked ? "file" : "branch", "editor-kind")}<strong>${esc(baseName(file.path))}</strong><span class="editor-sub">${esc(file.path)}</span></div>
       <div class="editor-actions">
         <span class="badge ${kindClass}">${kindLabel}</span>
+        <button class="icon-button icon-button-sm" data-action="workspace-open" data-path="${esc(file.path)}" title="Abrir archivo">${icon("external")}</button>
+        <button class="icon-button icon-button-sm" data-action="workspace-reveal" data-path="${esc(file.path)}" title="Mostrar en el Explorador">${icon("folder")}</button>
         <button class="icon-button icon-button-sm" data-action="workspace-copy-diff" title="Copiar diff">${icon("copy")}</button>
       </div>
     </div>
@@ -1563,19 +1761,29 @@ function editorPanelHtml() {
     </div>`;
   }
   const preview = ws.preview;
+  const canEdit = preview?.kind === "text" && !preview.truncated && !preview.readOnly;
   const segments = ws.activeFile.split("/");
   const breadcrumb = segments.map((segment, index) => {
     const last = index === segments.length - 1;
     return `${index ? '<span class="sep">/</span>' : ""}<span class="seg ${last ? "last" : ""}">${esc(segment)}</span>`;
   }).join("");
+  const meta = preview
+    ? `<span class="editor-meta">${esc(preview.language)} · ${fmtBytes(preview.size)}${preview.modified ? ` · ${esc(dateTime(preview.modified))}` : ""}</span>`
+    : "";
+  const actions = ws.editing
+    ? `<span class="editor-dirty ${ws.editDirty ? "" : "hidden"}" id="editor-dirty">Sin guardar</span>
+      <button class="btn btn-primary btn-sm" data-action="workspace-save" ${ws.editDirty && !ws.editSaving ? "" : "disabled"}>${ws.editSaving ? "Guardando…" : `${icon("check")} Guardar`}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-cancel-edit" title="Cancelar edición" ${ws.editSaving ? "disabled" : ""}>${icon("x")}</button>`
+    : `${meta}
+      ${canEdit ? `<button class="icon-button icon-button-sm" data-action="workspace-edit" title="Editar archivo">${icon("edit")}</button>` : ""}
+      <button class="icon-button icon-button-sm" data-action="workspace-open" data-path="${esc(ws.activeFile)}" title="Abrir con la aplicación predeterminada">${icon("external")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-open-with" data-path="${esc(ws.activeFile)}" title="Abrir con otra aplicación o IDE">${icon("more")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-copy-path" title="Copiar ruta">${icon("copy")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-reveal" data-path="${esc(ws.activeFile)}" title="Mostrar en el Explorador">${icon("folder")}</button>
+      <button class="icon-button icon-button-sm" data-action="workspace-reload-file" title="Recargar archivo">${icon("refresh")}</button>`;
   return `<div class="editor-head">
     <div class="editor-path" title="${esc(ws.activeFile)}">${icon("file", "editor-kind")}${breadcrumb}</div>
-    <div class="editor-actions">
-      ${preview ? `<span class="editor-meta">${esc(preview.language)} · ${fmtBytes(preview.size)}${preview.modified ? ` · ${esc(dateTime(preview.modified))}` : ""}</span>` : ""}
-      <button class="icon-button icon-button-sm" data-action="workspace-copy-path" title="Copiar ruta">${icon("copy")}</button>
-      <button class="icon-button icon-button-sm" data-action="workspace-reveal" title="Mostrar en el Explorador">${icon("external")}</button>
-      <button class="icon-button icon-button-sm" data-action="workspace-reload-file" title="Recargar archivo">${icon("refresh")}</button>
-    </div>
+    <div class="editor-actions">${actions}</div>
   </div>
   <div class="editor-body">${previewBodyHtml()}</div>`;
 }
@@ -1632,6 +1840,7 @@ function renderWorkspace(resetScroll = false) {
   requestAnimationFrame(() => {
     const next = $(".ws-panel");
     if (next && previousScroll) next.scrollTop = previousScroll;
+    if (state.workspace.pdfDoc && !state.workspace.pdfError) renderPdfPage();
   });
 }
 
@@ -1707,22 +1916,276 @@ function enterWorkspace() {
 
 function workspaceProjectChanged(id) {
   if (!id || id === state.workspace.projectId) return;
-  resetWorkspace(id);
-  renderWorkspace(true);
-  loadWorkspaceDir("");
-  loadWorkspaceGit(true);
+  const proceed = () => {
+    resetWorkspace(id);
+    renderWorkspace(true);
+    loadWorkspaceDir("");
+    loadWorkspaceGit(true);
+  };
+  if (!confirmDiscardWorkspace(proceed)) {
+    renderWorkspace(true);
+  }
 }
 
 function openWorkspaceForProject(projectId) {
   if (!state.config?.projects?.some((p) => p.id === projectId)) return;
-  if (state.workspace.projectId !== projectId) resetWorkspace(projectId);
-  switchView("workspace");
+  const proceed = () => {
+    if (state.workspace.projectId !== projectId) resetWorkspace(projectId);
+    switchView("workspace");
+  };
+  confirmDiscardWorkspace(proceed);
+}
+
+function clearWorkspaceEdit() {
+  const ws = state.workspace;
+  ws.editing = false;
+  ws.editOriginal = "";
+  ws.editDraft = "";
+  ws.editDirty = false;
+  ws.editSaving = false;
+  ws.editError = null;
+}
+
+function discardWorkspaceEdit() {
+  clearWorkspaceEdit();
+  renderWorkspace();
+}
+
+function confirmDiscardWorkspace(action) {
+  const ws = state.workspace;
+  if (!ws.editing || !ws.editDirty || ws.editSaving) {
+    action();
+    return true;
+  }
+  openConfirm(
+    "Descartar cambios",
+    "El archivo actual tiene cambios sin guardar. Si continúas, se perderán.",
+    () => {
+      clearWorkspaceEdit();
+      action();
+    }
+  );
+  return false;
+}
+
+function startWorkspaceEdit() {
+  const ws = state.workspace;
+  const preview = ws.preview;
+  if (!preview || preview.kind !== "text" || preview.truncated || preview.readOnly || ws.editing) return;
+  ws.editing = true;
+  ws.editDraft = String(preview.content || "").replaceAll("\r\n", "\n");
+  ws.editOriginal = ws.editDraft;
+  ws.editDirty = false;
+  ws.editError = null;
+  renderWorkspace();
+  requestAnimationFrame(() => {
+    const area = $("#workspace-textarea");
+    if (!area) return;
+    area.focus();
+    area.setSelectionRange(0, 0);
+  });
+}
+
+function cancelWorkspaceEdit() {
+  const ws = state.workspace;
+  if (!ws.editing || ws.editSaving) return;
+  if (!ws.editDirty) {
+    clearWorkspaceEdit();
+    renderWorkspace();
+    return;
+  }
+  openConfirm(
+    "Descartar cambios",
+    "Se perderán los cambios que no has guardado.",
+    () => {
+      clearWorkspaceEdit();
+      renderWorkspace();
+    }
+  );
+}
+
+function updateEditUi() {
+  const ws = state.workspace;
+  const save = document.querySelector('[data-action="workspace-save"]');
+  if (save) {
+    save.disabled = !ws.editDirty || ws.editSaving;
+    if (!ws.editSaving) save.innerHTML = `${icon("check")} Guardar`;
+  }
+  const dirty = $("#editor-dirty");
+  if (dirty) dirty.classList.toggle("hidden", !ws.editDirty);
+}
+
+async function saveWorkspaceFile() {
+  const ws = state.workspace;
+  const project = workspaceProject();
+  if (!ws.editing || !project || !ws.activeFile || ws.editSaving) return;
+  if (!ws.editDirty) {
+    cancelWorkspaceEdit();
+    return;
+  }
+  ws.editSaving = true;
+  ws.editError = null;
+  updateEditUi();
+  const save = document.querySelector('[data-action="workspace-save"]');
+  if (save) {
+    save.disabled = true;
+    save.textContent = "Guardando…";
+  }
+  try {
+    await api("workspace_save", {
+      projectId: project.id,
+      path: ws.activeFile,
+      content: ws.editDraft,
+    });
+    const path = ws.activeFile;
+    clearWorkspaceEdit();
+    await openWorkspaceFile(path);
+    await loadWorkspaceGit(true);
+    toast("Archivo guardado.", "success");
+  } catch (error) {
+    ws.editSaving = false;
+    ws.editError = errMessage(error);
+    renderWorkspace();
+  }
+}
+
+function closePdfPreview() {
+  const ws = state.workspace;
+  ws.pdfToken += 1;
+  if (ws.pdfRenderTask) {
+    try { ws.pdfRenderTask.cancel(); } catch { /* noop */ }
+    ws.pdfRenderTask = null;
+  }
+  if (ws.pdfDoc) {
+    try { ws.pdfDoc.destroy(); } catch { /* noop */ }
+  }
+  ws.pdfDoc = null;
+  ws.pdfPath = null;
+  ws.pdfLoading = false;
+  ws.pdfError = null;
+  ws.pdfPage = 1;
+  ws.pdfPages = 0;
+  ws.pdfZoom = 1;
+}
+
+function loadPdfJs() {
+  if (!pdfjsModulePromise) {
+    pdfjsModulePromise = import("./vendor/pdfjs/pdf.min.mjs").then((module) => {
+      module.GlobalWorkerOptions.workerSrc = "./vendor/pdfjs/pdf.worker.min.mjs";
+      return module;
+    });
+  }
+  return pdfjsModulePromise;
+}
+
+async function loadPdfPreview() {
+  const ws = state.workspace;
+  const preview = ws.preview;
+  if (!preview || preview.kind !== "pdf" || ws.pdfDoc || ws.pdfLoading) return;
+  const token = ++ws.pdfToken;
+  ws.pdfLoading = true;
+  ws.pdfError = null;
+  renderWorkspace();
+  try {
+    const pdfjs = await loadPdfJs();
+    if (token !== state.workspace.pdfToken) return;
+    const base64 = String(preview.dataUrl || "").split(",")[1] || "";
+    const bytes = decodeBase64(base64);
+    const documentTask = pdfjs.getDocument({
+      data: bytes,
+      standardFontDataUrl: "./vendor/pdfjs/standard_fonts/",
+      cMapUrl: "./vendor/pdfjs/cmaps/",
+      cMapPacked: true,
+      wasmUrl: "./vendor/pdfjs/wasm/",
+      iccUrl: "./vendor/pdfjs/iccs/",
+    });
+    const doc = await documentTask.promise;
+    if (token !== state.workspace.pdfToken) {
+      try { doc.destroy(); } catch { /* noop */ }
+      return;
+    }
+    ws.pdfDoc = doc;
+    ws.pdfPath = preview.path;
+    ws.pdfPages = doc.numPages;
+    ws.pdfPage = 1;
+    ws.pdfLoading = false;
+    renderWorkspace();
+  } catch (error) {
+    if (token !== state.workspace.pdfToken) return;
+    ws.pdfLoading = false;
+    ws.pdfError = errMessage(error);
+    renderWorkspace();
+  }
+}
+
+async function renderPdfPage() {
+  const ws = state.workspace;
+  if (!ws.pdfDoc || ws.pdfError) return;
+  const canvas = $("#pdf-canvas");
+  if (!canvas) return;
+  if (ws.pdfRenderTask) {
+    try { ws.pdfRenderTask.cancel(); } catch { /* noop */ }
+    ws.pdfRenderTask = null;
+  }
+  const token = ws.pdfToken;
+  try {
+    const page = await ws.pdfDoc.getPage(ws.pdfPage);
+    if (token !== state.workspace.pdfToken) return;
+    const base = page.getViewport({ scale: 1 });
+    const scroll = canvas.parentElement;
+    const available = Math.max(320, (scroll?.clientWidth || 760) - 36);
+    const fit = available / base.width;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const renderScale = fit * ws.pdfZoom * dpr;
+    let viewport = page.getViewport({ scale: renderScale });
+    const maxPixels = 12_000_000;
+    if (viewport.width * viewport.height > maxPixels) {
+      const shrink = Math.sqrt(maxPixels / (viewport.width * viewport.height));
+      viewport = page.getViewport({ scale: renderScale * shrink });
+    }
+    canvas.width = Math.max(1, Math.floor(viewport.width));
+    canvas.height = Math.max(1, Math.floor(viewport.height));
+    canvas.style.width = `${Math.floor(viewport.width / dpr)}px`;
+    canvas.style.height = `${Math.floor(viewport.height / dpr)}px`;
+    const context = canvas.getContext("2d");
+    const task = page.render({ canvasContext: context, viewport });
+    ws.pdfRenderTask = task;
+    await task.promise;
+    if (token === state.workspace.pdfToken) ws.pdfRenderTask = null;
+  } catch (error) {
+    if (error?.name === "RenderingCancelledException") return;
+    if (token !== state.workspace.pdfToken) return;
+    ws.pdfRenderTask = null;
+    ws.pdfError = errMessage(error);
+    renderWorkspace();
+  }
+}
+
+async function openWorkspaceExternally(path, withDialog) {
+  const project = workspaceProject();
+  const target = path || state.workspace.activeFile;
+  if (!project || !target) return;
+  try {
+    await api("workspace_open", {
+      projectId: project.id,
+      path: target,
+      withDialog: !!withDialog,
+    });
+  } catch (error) {
+    toast(errMessage(error), "error");
+  }
 }
 
 async function openWorkspaceFile(path) {
   const project = workspaceProject();
   if (!project || !path) return;
   const ws = state.workspace;
+  if (ws.editing && ws.editDirty && !ws.editSaving) {
+    confirmDiscardWorkspace(() => openWorkspaceFile(path));
+    return;
+  }
+  clearWorkspaceEdit();
+  closePdfPreview();
   const epoch = ws.epoch;
   const token = ++ws.previewToken;
   ws.activeFile = path;
@@ -1744,6 +2207,7 @@ async function openWorkspaceFile(path) {
     if (epoch === state.workspace.epoch && token === state.workspace.previewToken) {
       state.workspace.previewLoading = false;
       renderWorkspace();
+      if (state.workspace.preview?.kind === "pdf") loadPdfPreview();
     }
   }
 }
@@ -1752,6 +2216,12 @@ async function openWorkspaceDiff(file) {
   const project = workspaceProject();
   if (!project || !file?.path) return;
   const ws = state.workspace;
+  if (ws.editing && ws.editDirty && !ws.editSaving) {
+    confirmDiscardWorkspace(() => openWorkspaceDiff(file));
+    return;
+  }
+  clearWorkspaceEdit();
+  closePdfPreview();
   const epoch = ws.epoch;
   const token = ++ws.diffToken;
   ws.tab = "git";
@@ -1806,10 +2276,14 @@ async function toggleWorkspaceEntry(path, isDir) {
 async function refreshWorkspaceView() {
   const project = workspaceProject();
   if (!project) return;
+  const ws = state.workspace;
+  if (ws.editing && ws.editDirty && !ws.editSaving) {
+    confirmDiscardWorkspace(() => refreshWorkspaceView());
+    return;
+  }
   const directories = ["", ...Array.from(state.workspace.expanded)];
   await Promise.all(directories.map((directory) => loadWorkspaceDir(directory, true)));
   await loadWorkspaceGit(true);
-  const ws = state.workspace;
   if (ws.activeDiff) {
     await openWorkspaceDiff(ws.activeDiff);
   } else if (ws.activeFile) {
@@ -2184,6 +2658,104 @@ function switchView(view) {
   }
 }
 
+// ---------- GitHub ----------
+
+function startGithubLogin() {
+  state.github.formOpen = true;
+  state.github.error = null;
+  if (state.activeView !== "settings") switchView("settings");
+  renderSettings();
+  requestAnimationFrame(() => $("#github-token")?.focus());
+}
+
+function cancelGithubLogin() {
+  if (state.github.busy) return;
+  state.github.formOpen = false;
+  state.github.error = null;
+  renderSettings();
+}
+
+async function connectGithub() {
+  if (state.github.busy) return;
+  const input = $("#github-token");
+  const token = input?.value?.trim() || "";
+  if (!token) {
+    state.github.error = "Escribe un token de acceso personal de GitHub.";
+    renderSettings();
+    requestAnimationFrame(() => $("#github-token")?.focus());
+    return;
+  }
+  state.github.busy = true;
+  state.github.error = null;
+  const button = document.querySelector('[data-action="github-connect"]');
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Conectando…";
+  }
+  try {
+    const status = await api("github_connect", { token });
+    state.github.busy = false;
+    applyGithubStatus(status);
+    renderSettings();
+    toast(`GitHub conectado como @${status.login}.`, "success");
+  } catch (error) {
+    state.github.busy = false;
+    state.github.error = errMessage(error);
+    renderSettings();
+    const field = $("#github-token");
+    if (field) {
+      field.value = token;
+      field.focus();
+    }
+  }
+}
+
+async function refreshGithub() {
+  if (state.github.busy) return;
+  state.github.busy = true;
+  state.github.error = null;
+  renderSettings();
+  try {
+    const status = await api("github_refresh");
+    state.github.busy = false;
+    applyGithubStatus(status);
+    renderSettings();
+    toast("Cuenta de GitHub verificada.", "success");
+  } catch (error) {
+    state.github.busy = false;
+    state.github.error = errMessage(error);
+    renderSettings();
+  }
+}
+
+function askDisconnectGithub() {
+  if (state.github.busy) return;
+  openConfirm(
+    "Desconectar GitHub",
+    "Se borrará el token guardado en este equipo. Podrás volver a conectarlo cuando quieras.",
+    async () => {
+      try {
+        const status = await api("github_disconnect");
+        applyGithubStatus(status);
+        state.github.formOpen = false;
+        state.github.error = null;
+        renderSettings();
+        toast("Cuenta de GitHub desconectada.");
+      } catch (error) {
+        toast(errMessage(error), "error");
+      }
+    }
+  );
+}
+
+async function openGithubTokenHelp() {
+  try {
+    await api("open_url", { url: "https://github.com/settings/tokens/new?scopes=repo&description=Tero" });
+  } catch (error) {
+    toast(errMessage(error), "error");
+  }
+}
+
 // ---------- Ajustes ----------
 
 async function updateSettings(patch, silent = true) {
@@ -2315,16 +2887,57 @@ function bindEvents() {
         await openStoredPath(workspaceProject()?.path);
         break;
       case "workspace-reveal":
-        await revealWorkspacePath(state.workspace.activeFile);
+        await revealWorkspacePath(actionEl.dataset.path || state.workspace.activeFile || state.workspace.activeDiff?.path || "");
         break;
-      case "workspace-copy-path":
-        copyText(workspaceAbsolutePath(state.workspace.activeFile) || state.workspace.activeFile || "");
+      case "workspace-copy-path": {
+        const path = actionEl.dataset.path || state.workspace.activeFile || state.workspace.activeDiff?.path || "";
+        copyText(workspaceAbsolutePath(path) || path);
         break;
+      }
       case "workspace-copy-diff":
         copyText(state.workspace.diff?.text || "");
         break;
       case "workspace-reload-file":
         if (state.workspace.activeFile) await openWorkspaceFile(state.workspace.activeFile);
+        break;
+      case "workspace-open":
+        await openWorkspaceExternally(actionEl.dataset.path || state.workspace.activeFile, false);
+        break;
+      case "workspace-open-with":
+        await openWorkspaceExternally(actionEl.dataset.path || state.workspace.activeFile, true);
+        break;
+      case "workspace-edit":
+        startWorkspaceEdit();
+        break;
+      case "workspace-save":
+        await saveWorkspaceFile();
+        break;
+      case "workspace-cancel-edit":
+        cancelWorkspaceEdit();
+        break;
+      case "pdf-prev":
+        if (state.workspace.pdfPage > 1) {
+          state.workspace.pdfPage -= 1;
+          renderWorkspace();
+        }
+        break;
+      case "pdf-next":
+        if (state.workspace.pdfPages && state.workspace.pdfPage < state.workspace.pdfPages) {
+          state.workspace.pdfPage += 1;
+          renderWorkspace();
+        }
+        break;
+      case "pdf-zoom-in":
+        state.workspace.pdfZoom = Math.min(3, (state.workspace.pdfZoom || 1) + 0.15);
+        renderWorkspace();
+        break;
+      case "pdf-zoom-out":
+        state.workspace.pdfZoom = Math.max(0.5, (state.workspace.pdfZoom || 1) - 0.15);
+        renderWorkspace();
+        break;
+      case "pdf-fit":
+        state.workspace.pdfZoom = 1;
+        renderWorkspace();
         break;
       case "save-project-modal":
         await saveProjectModal();
@@ -2348,6 +2961,24 @@ function bindEvents() {
       case "open-config-dir":
       case "open-data-dir":
         await openStoredPath(actionEl.dataset.path);
+        break;
+      case "github-login":
+        startGithubLogin();
+        break;
+      case "github-cancel":
+        cancelGithubLogin();
+        break;
+      case "github-connect":
+        await connectGithub();
+        break;
+      case "github-refresh":
+        await refreshGithub();
+        break;
+      case "github-disconnect":
+        askDisconnectGithub();
+        break;
+      case "github-token-help":
+        await openGithubTokenHelp();
         break;
       case "set-theme":
         await updateSettings({ theme: actionEl.dataset.theme });
@@ -2410,6 +3041,11 @@ function bindEvents() {
     } else if (event.target.id === "session-search") {
       state.sessionSearch = event.target.value;
       renderSessions();
+    } else if (event.target.id === "workspace-textarea") {
+      const ws = state.workspace;
+      ws.editDraft = event.target.value;
+      ws.editDirty = ws.editDraft !== ws.editOriginal;
+      updateEditUi();
     }
   });
 
@@ -2428,6 +3064,31 @@ function bindEvents() {
       switchView("workspace");
       return;
     }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "s"
+      && state.activeView === "workspace" && state.workspace.editing) {
+      event.preventDefault();
+      saveWorkspaceFile();
+      return;
+    }
+    if (event.target.id === "workspace-textarea" && event.key === "Tab") {
+      event.preventDefault();
+      const area = event.target;
+      const start = area.selectionStart;
+      const end = area.selectionEnd;
+      area.value = `${area.value.slice(0, start)}  ${area.value.slice(end)}`;
+      area.selectionStart = start + 2;
+      area.selectionEnd = start + 2;
+      const ws = state.workspace;
+      ws.editDraft = area.value;
+      ws.editDirty = ws.editDraft !== ws.editOriginal;
+      updateEditUi();
+      return;
+    }
+    if (event.target.id === "github-token" && event.key === "Enter") {
+      event.preventDefault();
+      connectGithub();
+      return;
+    }
     if (event.key !== "Escape") return;
     if (!$("#confirm-modal").classList.contains("hidden")) {
       closeConfirm();
@@ -2435,6 +3096,8 @@ function bindEvents() {
       closeProjectModal();
     } else if (state.onboarding.open) {
       skipOnboarding();
+    } else if (state.activeView === "workspace" && state.workspace.editing) {
+      cancelWorkspaceEdit();
     }
   });
 
@@ -2466,14 +3129,22 @@ function bindTauriEvents() {
     appWindow.onCloseRequested((event) => {
       if (state.allowClose) return;
       const active = state.terminals.filter((tab) => !tab.exited).length;
-      if (!active) {
+      const dirty = state.workspace.editing && state.workspace.editDirty;
+      if (!active && !dirty) {
         state.allowClose = true;
         return;
       }
       event.preventDefault();
+      const parts = [];
+      if (active) {
+        parts.push(`Hay ${active} terminal${active === 1 ? "" : "es"} con un proceso activo. Al cerrar Tero también se cerrarán.`);
+      }
+      if (dirty) {
+        parts.push(`Hay cambios sin guardar en ${baseName(state.workspace.activeFile || "el archivo actual")}. Se perderán al cerrar.`);
+      }
       openConfirm(
         "Cerrar Tero",
-        `Hay ${active} terminal${active === 1 ? "" : "es"} con un proceso activo. Al cerrar Tero también se cerrarán.`,
+        parts.join(" "),
         async () => {
           state.allowClose = true;
           try {

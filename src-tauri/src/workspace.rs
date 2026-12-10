@@ -1,4 +1,6 @@
-use crate::models::{FilePreview, FsEntry, FsListing, GitDiff, GitFile, GitStatus};
+use crate::document;
+use crate::models::{FilePreview, FsEntry, FsListing, GitDiff, GitFile, GitStatus, TablePreview};
+use crate::shell;
 use crate::state::AppState;
 use crate::store;
 use base64::Engine;
@@ -16,6 +18,9 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MAX_ENTRIES: usize = 2000;
 const MAX_PREVIEW_BYTES: usize = 512 * 1024;
 const MAX_IMAGE_BYTES: u64 = 6 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 24 * 1024 * 1024;
+const MAX_DOCX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_WRITE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_DIFF_BYTES: usize = 800 * 1024;
 const MAX_DIFF_LINES: usize = 5000;
 const MAX_GIT_FILES: usize = 4000;
@@ -90,6 +95,16 @@ fn resolve_in_root(root: &Path, relative: &str) -> Result<PathBuf, String> {
         return Err("La ruta está fuera del proyecto.".into());
     }
     Ok(canonical)
+}
+
+fn reject_git_internal(relative: &str) -> Result<(), String> {
+    if relative
+        .split('/')
+        .any(|part| part.eq_ignore_ascii_case(".git"))
+    {
+        return Err("No se puede modificar el contenido interno de Git.".into());
+    }
+    Ok(())
 }
 
 // Cuando el proyecto es una subcarpeta de un repositorio, Git devuelve rutas
@@ -253,14 +268,104 @@ pub fn read_file(state: &AppState, project_id: &str, relative: &str) -> Result<F
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .unwrap_or_default();
+    let size = meta.len();
+    let modified = modified_ms(&meta);
+
+    if ext == "pdf" {
+        if size <= MAX_PDF_BYTES {
+            let bytes = fs::read(&full).map_err(|e| format!("No se pudo leer el PDF: {e}"))?;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            return Ok(FilePreview {
+                path: rel,
+                name,
+                size,
+                modified,
+                kind: "pdf".into(),
+                language: "PDF".into(),
+                content: None,
+                data_url: Some(format!("data:application/pdf;base64,{encoded}")),
+                html: None,
+                table: None,
+                truncated: false,
+                read_only: false,
+            });
+        }
+        return Ok(FilePreview {
+            path: rel,
+            name,
+            size,
+            modified,
+            kind: "too_large".into(),
+            language: "PDF".into(),
+            content: None,
+            data_url: None,
+            html: None,
+            table: None,
+            truncated: false,
+            read_only: false,
+        });
+    }
+
+    if ext == "docx" {
+        if size > MAX_DOCX_BYTES {
+            return Ok(FilePreview {
+                path: rel,
+                name,
+                size,
+                modified,
+                kind: "too_large".into(),
+                language: "Word".into(),
+                content: None,
+                data_url: None,
+                html: None,
+                table: None,
+                truncated: false,
+                read_only: false,
+            });
+        }
+        let (html, truncated) = document::docx_preview(&full)?;
+        return Ok(FilePreview {
+            path: rel,
+            name,
+            size,
+            modified,
+            kind: "docx".into(),
+            language: "Word".into(),
+            content: None,
+            data_url: None,
+            html: Some(html),
+            table: None,
+            truncated,
+            read_only: false,
+        });
+    }
+
+    if ext == "csv" || ext == "tsv" || ext == "tab" {
+        let tsv = ext != "csv";
+        let table: TablePreview = document::csv_preview(&full, tsv)?;
+        let truncated = table.truncated;
+        return Ok(FilePreview {
+            path: rel,
+            name,
+            size,
+            modified,
+            kind: "table".into(),
+            language: if tsv { "TSV" } else { "CSV" }.into(),
+            content: None,
+            data_url: None,
+            html: None,
+            table: Some(table),
+            truncated,
+            read_only: false,
+        });
+    }
+
     let image = image_mime(&ext);
     let language = if image.is_some() {
         "Imagen".to_string()
     } else {
         language_for(&name, &ext).to_string()
     };
-    let size = meta.len();
-    let modified = modified_ms(&meta);
 
     if let Some(mime) = image {
         if size <= MAX_IMAGE_BYTES {
@@ -275,7 +380,10 @@ pub fn read_file(state: &AppState, project_id: &str, relative: &str) -> Result<F
                 language,
                 content: None,
                 data_url: Some(format!("data:{mime};base64,{encoded}")),
+                html: None,
+                table: None,
                 truncated: false,
+                read_only: false,
             });
         }
         return Ok(FilePreview {
@@ -287,7 +395,10 @@ pub fn read_file(state: &AppState, project_id: &str, relative: &str) -> Result<F
             language,
             content: None,
             data_url: None,
+            html: None,
+            table: None,
             truncated: false,
+            read_only: false,
         });
     }
 
@@ -309,13 +420,20 @@ pub fn read_file(state: &AppState, project_id: &str, relative: &str) -> Result<F
             language: "Binario".into(),
             content: None,
             data_url: None,
+            html: None,
+            table: None,
             truncated: false,
+            read_only: false,
         });
     }
 
-    let text = String::from_utf8_lossy(&buffer)
-        .trim_start_matches('\u{feff}')
-        .to_string();
+    let (text, read_only) = match std::str::from_utf8(&buffer) {
+        Ok(valid) => (valid.trim_start_matches('\u{feff}').to_string(), false),
+        Err(_) => {
+            let (decoded, _, _) = encoding_rs::WINDOWS_1252.decode(&buffer);
+            (decoded.trim_start_matches('\u{feff}').to_string(), true)
+        }
+    };
     Ok(FilePreview {
         path: rel,
         name,
@@ -325,8 +443,86 @@ pub fn read_file(state: &AppState, project_id: &str, relative: &str) -> Result<F
         language,
         content: Some(text),
         data_url: None,
+        html: None,
+        table: None,
         truncated,
+        read_only,
     })
+}
+
+pub fn write_file(
+    state: &AppState,
+    project_id: &str,
+    relative: &str,
+    content: &str,
+) -> Result<(), String> {
+    let root = project_root(state, project_id)?;
+    let rel = normalized_relative(relative);
+    if rel.is_empty() {
+        return Err("Selecciona un archivo.".into());
+    }
+    reject_git_internal(&rel)?;
+    if content.len() > MAX_WRITE_BYTES {
+        return Err("El archivo es demasiado grande para editarlo en Tero.".into());
+    }
+    if content.as_bytes().contains(&0) {
+        return Err("El contenido no es un archivo de texto válido.".into());
+    }
+    let full = resolve_in_root(&root, &rel)?;
+    let meta = fs::metadata(&full).map_err(|e| format!("No se pudo abrir el archivo: {e}"))?;
+    if !meta.is_file() {
+        return Err("La ruta no es un archivo.".into());
+    }
+    if meta.len() > MAX_WRITE_BYTES as u64 {
+        return Err("El archivo es demasiado grande para editarlo en Tero.".into());
+    }
+    let original = fs::read(&full).map_err(|e| format!("No se pudo leer el archivo: {e}"))?;
+    if original.iter().take(8000).any(|byte| *byte == 0) {
+        return Err("No se pueden editar archivos binarios.".into());
+    }
+    if std::str::from_utf8(&original).is_err() {
+        return Err(
+            "El archivo no está en UTF-8. Ábrelo con otra aplicación para editarlo.".into(),
+        );
+    }
+    let uses_crlf = original.windows(2).any(|pair| pair == b"\r\n");
+    let has_bom = original.starts_with(&[0xEF, 0xBB, 0xBF]);
+    let normalized = content.replace("\r\n", "\n");
+    let output = if uses_crlf {
+        normalized.replace('\n', "\r\n")
+    } else {
+        normalized
+    };
+    let mut bytes = Vec::with_capacity(output.len() + if has_bom { 3 } else { 0 });
+    if has_bom {
+        bytes.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
+    }
+    bytes.extend_from_slice(output.as_bytes());
+    fs::write(&full, &bytes).map_err(|e| format!("No se pudo guardar el archivo: {e}"))?;
+    Ok(())
+}
+
+pub fn open_external(
+    state: &AppState,
+    project_id: &str,
+    relative: &str,
+    with_dialog: bool,
+) -> Result<(), String> {
+    let root = project_root(state, project_id)?;
+    let rel = normalized_relative(relative);
+    if rel.is_empty() {
+        return Err("Selecciona un archivo.".into());
+    }
+    reject_git_internal(&rel)?;
+    let full = resolve_in_root(&root, &rel)?;
+    if !full.is_file() {
+        return Err("La ruta no es un archivo.".into());
+    }
+    if with_dialog {
+        shell::open_with_dialog(&full)
+    } else {
+        shell::open_path(&full)
+    }
 }
 
 fn run(program: &str, args: &[String], cwd: Option<&Path>, timeout: Duration) -> Result<Output, RunError> {
@@ -561,6 +757,33 @@ fn parse_status(raw: &[u8]) -> (Option<String>, u32, u32, Vec<GitFile>, Vec<GitF
     (branch, ahead, behind, staged, unstaged, untracked, truncated)
 }
 
+fn sanitize_remote(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Some(scheme_end) = trimmed.find("://") {
+        let rest = &trimmed[scheme_end + 3..];
+        if let Some(at) = rest.find('@') {
+            if !rest[..at].contains('/') {
+                return format!("{}://{}", &trimmed[..scheme_end], &rest[at + 1..]);
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+fn git_remote(top: &Path) -> Option<String> {
+    match git(top, &["remote", "get-url", "origin"]) {
+        Ok(text) => {
+            let remote = sanitize_remote(&text);
+            if remote.is_empty() {
+                None
+            } else {
+                Some(remote)
+            }
+        }
+        Err(_) => None,
+    }
+}
+
 pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
     let root = match project_root(state, project_id) {
         Ok(root) => root,
@@ -569,6 +792,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
                 available: true,
                 repo: false,
                 root: None,
+                remote: None,
                 branch: None,
                 ahead: 0,
                 behind: 0,
@@ -590,6 +814,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
                 available: !missing,
                 repo: !missing && !not_repo,
                 root: None,
+                remote: None,
                 branch: None,
                 ahead: 0,
                 behind: 0,
@@ -602,6 +827,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
         }
     };
 
+    let remote = git_remote(&top);
     match git(
         &top,
         &[
@@ -624,6 +850,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
                 available: true,
                 repo: true,
                 root: Some(store::clean_path(&top)),
+                remote,
                 branch,
                 ahead,
                 behind,
@@ -638,6 +865,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
             available: false,
             repo: false,
             root: None,
+            remote: None,
             branch: None,
             ahead: 0,
             behind: 0,
@@ -651,6 +879,7 @@ pub fn git_status(state: &AppState, project_id: &str) -> GitStatus {
             available: true,
             repo: true,
             root: Some(store::clean_path(&top)),
+            remote,
             branch: None,
             ahead: 0,
             behind: 0,
@@ -830,5 +1059,24 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc conflicto.txt\0\
         assert!(!inside_project("otro/archivo.rs", &prefix));
         assert!(!inside_project("paquete2/archivo.rs", &prefix));
         assert!(project_prefix(top, top).is_none());
+    }
+
+    #[test]
+    fn rejects_git_internal_paths() {
+        assert!(reject_git_internal(".git/config").is_err());
+        assert!(reject_git_internal("src/.git/hooks/pre-commit").is_err());
+        assert!(reject_git_internal("src/app.js").is_ok());
+    }
+
+    #[test]
+    fn redacts_remote_credentials() {
+        assert_eq!(
+            sanitize_remote("https://token@github.com/usuario/repo.git"),
+            "https://github.com/usuario/repo.git"
+        );
+        assert_eq!(
+            sanitize_remote("git@github.com:usuario/repo.git"),
+            "git@github.com:usuario/repo.git"
+        );
     }
 }

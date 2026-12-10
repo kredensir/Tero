@@ -24,10 +24,19 @@ bajos recursos.
 - **Explorador de archivos:** árbol de carpetas con carga bajo demanda, vista
   previa de código con números de línea, imágenes y detección de archivos
   binarios. Abre el archivo o su carpeta en el Explorador de Windows.
+- **Edición rápida:** edita archivos de texto dentro de Tero, guarda con
+  `Ctrl+S`, conserva los finales de línea y protege los cambios sin guardar.
+  También puedes abrir el archivo con su aplicación predeterminada o elegir un
+  IDE con **Abrir con**.
+- **Vista previa de documentos:** PDF con navegación y zoom, documentos Word
+  (`.docx`) con títulos, listas y tablas, y CSV/TSV como tablas legibles.
 - **Cambios Git:** rama actual, archivos preparados, modificados y sin
   seguimiento, y diff unificado por archivo. Solo lectura: Tero no hace commit,
   stage ni modifica el repositorio. Requiere Git instalado para mostrar los
   cambios.
+- **Cuenta de GitHub:** si un repositorio usa GitHub y no hay una cuenta
+  conectada, Tero muestra un acceso directo para guardar un token de acceso
+  personal. El token se cifra con DPAPI y nunca se escribe en texto plano.
 - **Sesiones:** lista las sesiones de OpenCode con proyecto, modelo, costo y
   fecha; permite buscarlas y reanudarlas.
 - **Consumo:** tokens de hoy, 7 días, 30 días e histórico; gráfico diario y
@@ -58,7 +67,7 @@ bajos recursos.
 
 ## Instalación para el usuario final
 
-1. Ejecuta el instalador `Tero_0.2.0_x64-setup.exe` generado en
+1. Ejecuta el instalador `Tero_0.3.0_x64-setup.exe` generado en
    `src-tauri/target/release/bundle/nsis/`.
 2. Abre Tero desde el menú Inicio.
 3. Sigue el asistente: descarga OpenCode y elige tu primera carpeta.
@@ -71,7 +80,7 @@ administrador.
 
 ```powershell
 npm install
-npm run vendor      # copia xterm.js y el addon fit a app/vendor
+npm run vendor      # copia xterm.js, addon-fit y PDF.js a app/vendor
 npm run dev         # inicia Tauri en modo desarrollo
 ```
 
@@ -113,7 +122,8 @@ tero/
 │   ├── index.html
 │   ├── styles.css
 │   ├── app.js
-│   └── vendor/xterm/           # xterm.js + addon-fit (generado)
+│   ├── vendor/xterm/           # xterm.js + addon-fit (generado)
+│   └── vendor/pdfjs/           # PDF.js, fuentes y recursos (generado)
 ├── docs/
 │   └── ROADMAP.md              # Planificación y estado
 ├── scripts/
@@ -125,6 +135,10 @@ tero/
 │   ├── src/
 │   │   ├── main.rs             # Arranque, estado global y limpieza al salir
 │   │   ├── commands.rs         # Comandos expuestos al frontend
+│   │   ├── workspace.rs        # Explorador, vistas previas y Git
+│   │   ├── document.rs         # Lectura de DOCX y tablas CSV/TSV
+│   │   ├── github.rs           # Token de GitHub cifrado con DPAPI
+│   │   ├── shell.rs            # Abrir archivos y enlaces en Windows
 │   │   ├── opencode.rs         # Detección, descarga y verificación
 │   │   ├── pty.rs              # ConPTY y cierre del árbol de procesos
 │   │   ├── telemetry.rs        # Lectura de SQLite y watcher
@@ -164,6 +178,8 @@ pestaña o Tero.
 |---|---|
 | Configuración de Tero | `%APPDATA%\Tero\config.json` |
 | Datos de Tero (OpenCode administrado) | `%LOCALAPPDATA%\TeroData\` |
+| Token de GitHub (cifrado con DPAPI) | `%LOCALAPPDATA%\TeroData\github-token.bin` |
+| Cuenta de GitHub (sin token) | `%LOCALAPPDATA%\TeroData\github-account.json` |
 | Base de OpenCode (solo lectura) | `%USERPROFILE%\.local\share\opencode\opencode.db` |
 
 Si vienes de la primera versión de desarrollo, Tero mueve automáticamente la
@@ -172,10 +188,13 @@ datos la primera vez que arranca.
 
 Tero no envía información a ningún servidor propio, no incluye analítica y no
 escribe en la base de OpenCode. Las métricas se actualizan con un watcher sobre
-el archivo, con un pequeño debounce, sin polling agresivo.
+el archivo, con un pequeño debounce, sin polling agresivo. El token de GitHub se
+cifra con la API de protección de datos de Windows y solo se descifra cuando
+Tero comprueba la cuenta; nunca se muestra en la interfaz.
 
 ## Estado
 
-Versión **0.2.0** — MVP para Windows. Consulta
+Versión **0.3.0** — explorador con edición, vistas previas de documentos y
+cuenta de GitHub. Consulta
 [`docs/ROADMAP.md`](docs/ROADMAP.md) para el alcance, las fases y las ideas
 posteriores (por ejemplo, cliente Android).

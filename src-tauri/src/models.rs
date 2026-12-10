@@ -185,11 +185,21 @@ impl UsageSummary {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubStatus {
+    pub connected: bool,
+    pub login: Option<String>,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Bootstrap {
     pub config: Config,
     pub opencode: OpenCodeStatus,
+    pub github: GithubStatus,
     pub usage: UsageSummary,
     pub sessions: Vec<SessionRow>,
     pub app_version: String,
@@ -239,6 +249,15 @@ pub struct FsListing {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TablePreview {
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub delimiter: String,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct FilePreview {
     pub path: String,
     pub name: String,
@@ -248,7 +267,10 @@ pub struct FilePreview {
     pub language: String,
     pub content: Option<String>,
     pub data_url: Option<String>,
+    pub html: Option<String>,
+    pub table: Option<TablePreview>,
     pub truncated: bool,
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -266,6 +288,7 @@ pub struct GitStatus {
     pub available: bool,
     pub repo: bool,
     pub root: Option<String>,
+    pub remote: Option<String>,
     pub branch: Option<String>,
     pub ahead: u32,
     pub behind: u32,
